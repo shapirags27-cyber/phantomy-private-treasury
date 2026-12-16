@@ -41,7 +41,8 @@
     "prettier:write": "prettier --write \"**/*.{js,json,md,ts,yml}\"",
     "test": "hardhat test",
     "test:coverage": "hardhat test --coverage",
-    "verify:sepolia": "hardhat verify --network sepolia"
+    "verify:sepolia": "hardhat verify --network sepolia",
+    "deploy:bsc": "hardhat ignition deploy --network bscTestnet ignition/modules/PhantomyTreasury.ts"
   },
   "dependencies": {
     "@fhevm/solidity": "^0.14.9",

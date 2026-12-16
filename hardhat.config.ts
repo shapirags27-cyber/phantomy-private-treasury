@@ -40,6 +40,13 @@ export default defineConfig({
       url: configVariable('SEPOLIA_RPC_URL'),
       accounts: [configVariable('SEPOLIA_PRIVATE_KEY')],
     },
+    bscTestnet: {
+      type: 'http',
+      chainType: 'l1',
+      chainId: 97,
+      url: configVariable('BSC_TESTNET_RPC_URL'),
+      accounts: [configVariable('BSC_TESTNET_PRIVATE_KEY')],
+    },
   },
   verify: {
     etherscan: {
