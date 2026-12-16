@@ -1,78 +1,38 @@
-# FHEVM Hardhat template
+# PHANTOMY Private Treasury
 
-Hardhat 3 template for building confidential smart contracts with [FHEVM](https://docs.zama.org/protocol). Uses Viem,
-`node:test`, Ignition, and [`@fhevm/hardhat-plugin-v3`](https://www.npmjs.com/package/@fhevm/hardhat-plugin-v3).
+**Autonomy without blind trust.**
 
-Docs: [FHEVM Hardhat guide](https://docs.zama.org/protocol/solidity-guides/hardhat/overview).
+A confidential treasury where an AI agent can make permitted payments while balances, limits and amounts stay encrypted, built with Zama FHEVM for the BNB Privacy Hackathon (Zama track).
 
-## Requirements
+## How it works
+1. The owner deposits an encrypted amount and sets an encrypted per-payment limit.
+2. The agent submits an encrypted payment request.
+3. The contract checks the amount against the limit and balance without decrypting anything.
+4. If either check fails, zero is paid. Nothing is revealed about why.
+5. The owner can decrypt the balance and approval outcomes. Recipients see only their own balance.
 
-- Node.js 22.23.4 or later
+## Status
+- Contract and 6 treasury tests pass in Zama's local mock environment
+- Not yet deployed to a live testnet
+- Frontend: in progress
+- The ledger is encrypted accounting, not yet real token transfers
 
-## Install and test
+## Run it
+Requires Node.js 22.23.4 or later.
 
-```bash
-npm install
-npm run compile
-npm test
-```
+    npm install
+    npm run compile
+    npm test
 
-## Local node
+## Docs
+- [Privacy model](docs/privacy-model.md)
+- [Threat model](docs/threat-model.md)
 
-Start the node:
-
-```bash
-npm run chain
-```
-
-In a second terminal, deploy `FHECounter`:
-
-```bash
-npm run deploy:localhost
-```
-
-## Tasks
-
-Replace `<ADDRESS>` with the address printed by `deploy:localhost` (`FHECounterModule#FHECounter - 0x…`).
-
-```bash
-npx hardhat --network localhost counter increment <ADDRESS> 2
-npx hardhat --network localhost counter decrement <ADDRESS> 1
-npx hardhat --network localhost counter decrypt-count <ADDRESS>
-npx hardhat --network localhost accounts
-```
-
-## Deploy to Sepolia
-
-Store your credentials in the Hardhat keystore:
-
-```bash
-npx hardhat keystore set SEPOLIA_RPC_URL
-npx hardhat keystore set SEPOLIA_PRIVATE_KEY
-npx hardhat keystore set ETHERSCAN_API_KEY
-```
-
-Deploy and verify:
-
-```bash
-npm run deploy:sepolia
-npm run verify:sepolia -- <ADDRESS>
-```
-
-> The plugin's encryption and decryption work on development networks only: in-process Hardhat, `hardhat node`, and
-> anvil.
-
-## Scripts
-
-| Script                  | Description                        |
-| ----------------------- | ---------------------------------- |
-| `npm run compile`       | Compile contracts                  |
-| `npm test`              | Run tests                          |
-| `npm run test:coverage` | Run tests with coverage            |
-| `npm run lint`          | Run ESLint and Prettier checks     |
-| `npm run build:ts`      | Type-check TypeScript              |
-| `npm run clean`         | Remove build and deployment output |
+## Roadmap
+- Deploy to BNB Smart Chain testnet
+- Frontend with wallet connection
+- Cumulative spending budget per period
+- Confidential token integration (ERC-7984)
 
 ## License
-
-[BSD-3-Clause-Clear](LICENSE)
+BSD-3-Clause-Clear
