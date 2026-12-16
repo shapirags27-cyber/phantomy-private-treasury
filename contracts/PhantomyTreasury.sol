@@ -2,14 +2,14 @@
 pragma solidity ^0.8.24;
 
 import {FHE, euint64, ebool, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
-import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
+import {ZamaMultiChainConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 /// @title PHANTOMY Private Treasury
 /// @notice Confidential treasury ledger: an AI agent requests payments, and the contract
 ///         enforces an encrypted per-payment limit and encrypted balance without decrypting.
 /// @dev This version is an encrypted ACCOUNTING ledger. It does not yet move real tokens;
 ///      a production version would wrap a confidential token (e.g. ERC-7984).
-contract PhantomyTreasury is ZamaEthereumConfig {
+contract PhantomyTreasury is ZamaMultiChainConfig {
     error NotOwner();
     error NotAgent();
     error ZeroAddress();
