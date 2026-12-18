@@ -17,6 +17,22 @@ const $ = (id) => document.getElementById(id);
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const state = { account: null, owner: null, agent: null, wallet: null, pub: null, sdk: null, busy: false };
 
+// Prefer MetaMask via EIP-6963 so other wallet extensions cannot hijack window.ethereum.
+let provider = null;
+function discoverProvider() {
+  return new Promise((resolve) => {
+    const found = [];
+    const onAnnounce = (e) => found.push(e.detail);
+    window.addEventListener('eip6963:announceProvider', onAnnounce);
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    setTimeout(() => {
+      window.removeEventListener('eip6963:announceProvider', onAnnounce);
+      const mm = found.find((p) => p.info?.rdns?.startsWith('io.metamask'));
+      resolve(mm ? mm.provider : window.ethereum || null);
+    }, 300);
+  });
+}
+
 // Read-only client works before any wallet is connected.
 state.pub = createPublicClient({ chain: viemBsc, transport: http(RPC) });
 
@@ -118,16 +134,17 @@ function buildSdk() {
 }
 
 async function connect() {
-  if (!window.ethereum) {
-    setStatus('No browser wallet found. Install MetaMask or Rabby, then reload.', 'err');
+  provider = await discoverProvider();
+  if (!provider) {
+    setStatus('MetaMask not found. Install the MetaMask browser extension, then reload.', 'err');
     return;
   }
   try {
     setStatus('Connecting…', 'busy');
-    const [account] = await window.ethereum.request({ method: 'eth_requestAccounts' });
-    await ensureChain(window.ethereum);
+    const [account] = await provider.request({ method: 'eth_requestAccounts' });
+    await ensureChain(provider);
     state.account = account;
-    state.wallet = createWalletClient({ account, chain: viemBsc, transport: custom(window.ethereum) });
+    state.wallet = createWalletClient({ account, chain: viemBsc, transport: custom(provider) });
     buildSdk();
     $('connect').textContent = short(account);
     await loadPublic();
@@ -243,10 +260,11 @@ $('revealBtn').addEventListener('click', reveal);
 $('contractLink').textContent = short(CONTRACT);
 $('contractLink').href = `${EXPLORER}/address/${CONTRACT}`;
 
-if (window.ethereum) {
-  window.ethereum.on?.('accountsChanged', () => location.reload());
-  window.ethereum.on?.('chainChanged', () => location.reload());
-}
+discoverProvider().then((p) => {
+  provider = p;
+  p?.on?.('accountsChanged', () => location.reload());
+  p?.on?.('chainChanged', () => location.reload());
+});
 
 renderChips();
 renderRoles();
