@@ -89,3 +89,4 @@ await ownerSees('recipient balance (expect 200)', 'balanceOf', [recipient]);
 await ownerSees(`request ${id2} approved (expect false)`, 'wasApproved', [id2]);
 
 console.log('Done. Public chain data shows only that two payments were requested, never the amounts.');
+process.exit(0);

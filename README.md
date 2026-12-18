@@ -36,3 +36,9 @@ Requires Node.js 22.23.4 or later.
 
 ## License
 BSD-3-Clause-Clear
+
+## Testnet proof (BNB Smart Chain testnet, chain 97)
+- Contract: `0x5b789b8aad7dcbd496d34fc59c13e5b5592d71d9`
+- Flow: encrypted deposit, encrypted limit, approved payment, rejected over-limit payment
+- Reproduce: `bash deploy/flow.sh` (decrypted results: treasury 800, recipient 200, request 1 approved, request 2 rejected)
+- Decryption uses Zama's relayer, so only the owner can read balances and outcomes
