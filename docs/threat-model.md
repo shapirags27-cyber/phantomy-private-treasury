@@ -1,32 +1,41 @@
-# PHANTOMY Threat Model
+# Phorva Veil: Threat Model
 
 ## Assets
-- Treasury balance, payment limit, payment amounts, recipient balances (encrypted)
-- Owner and agent signing keys
+- Encrypted balances, agent limits and budgets, multi-send amounts, market positions and pools
+- User wallet keys, agent keys, the contract owner key, the market resolver key
 
 ## Threats and mitigations
 
 | Threat | Mitigation | Status |
-|---|---|---|
-| Non-agent submits payments | onlyAgent check | Tested |
-| Non-owner deposits or changes the limit | onlyOwner check | Tested |
-| Agent requests more than the limit | Encrypted comparison, pays zero | Tested |
-| Agent requests more than the balance | Encrypted comparison, pays zero | Tested |
-| Amounts leak through events | Events contain no amounts or outcomes | By design |
-| Someone reads another user's balance | Per-address decryption permissions (ACL) | By design |
-| Failed requests reveal why they failed | Rejected requests pay zero instead of reverting | By design |
+| --- | --- | --- |
+| Someone other than a user's appointed agent spends that user's funds | `agentPay` requires `msg.sender == agentOf[principal]`; the principal cannot be bypassed by another user's agent | Tested |
+| Agent pays more than the per-payment limit | Encrypted comparison; pays 0 | Tested |
+| Agent drains the balance with many small payments (the old PHANTOMY gap) | Encrypted cumulative budget, decremented on every payment | Tested |
+| Agent with no policy spends anything | Default-deny: limit and budget start at 0 | Tested |
+| Compromised agent keeps spending | `revokeAgent` removes the agent and zeroes the policy in one transaction | Tested |
+| Amount overflow in encrypted integers | Every amount clamped to 1,000,000 tUSD; per-user market stake cap; payout multiplier capped at 1000x, so uint64 never overflows | Tested (cap), reasoned (arithmetic) |
+| Multi-send partially pays then fails | One balance check on the batch total; all recipients get 0 if it is not covered | Tested |
+| Failed operations reveal why they failed | Encrypted failures pay 0 and never revert | By design |
+| Amounts leak through events | Events contain no amounts, limits or outcomes | By design |
+| Reading another user's balance, stake or policy | Per-address ACL on every ciphertext | Tested |
+| Forged pool totals at market finalization | `FHE.checkSignatures` verifies KMS signatures against the exact handles | Tested |
+| Non-creator spams markets | `createMarket` limited to owner-approved creators | Tested |
+| Winning side is empty and funds get stranded | Market is voided and everyone is refunded | Tested |
 
 ## Known gaps (not yet handled)
-- The limit is per payment, not cumulative. A compromised agent can make many payments up to the full balance.
-- Compromised agent key: can spend within the limit until the owner calls setAgent.
-- Compromised owner key: full control of the treasury.
-- Encrypted integers can overflow on deposit or credit. Range checks are needed before production.
-- Recipient addresses, timing and request count are public metadata.
-- The agent sees plaintext amounts before encrypting them.
-- The ledger is accounting only. Real token custody comes with a confidential token.
-- Tests run in Zama's local mock mode, not on a live network yet.
+
+- **Trusted resolver.** One resolver account posts market outcomes. There is no oracle, dispute process or timeout. A malicious or offline resolver can resolve wrongly or never. The resolution rule is published per market, but not enforced on-chain.
+- **Trusted market creators and owner.** The owner sets the resolver and creators. A compromised owner key controls market administration (not user balances).
+- **Faucet-minted tUSD.** The ledger is encrypted accounting, not a token. Real value needs a confidential token (e.g. ERC-7984) and custody design.
+- **Agent can pay itself.** The agent may name itself as recipient. Limits bound the loss, but users should set small limits and budgets and use a dedicated agent key.
+- **Metadata.** Recipient addresses, timing, request counts and market participation are public.
+- **Pool reveal after close** is a deliberate trade-off (see privacy model).
+- **Compromised user key** means full control of that user's balance.
+- **Mock vs live.** Tests run in Zama's local mock. Live-network behaviour is proven only by the testnet flow scripts.
+- **Not audited.**
 
 ## Out of scope
-- Whether the AI agent decides correctly
-- Prompt injection against the agent
+- Whether an AI agent decides correctly
+- Prompt injection against an agent
 - Compromise of Zama protocol infrastructure
+- Licensing for real-money prediction markets

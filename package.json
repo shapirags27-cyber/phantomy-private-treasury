@@ -1,7 +1,7 @@
 {
-  "name": "fhevm-hardhat-template",
+  "name": "phorva-veil",
   "version": "0.0.0",
-  "description": "Hardhat v3 based template for developing FHEVM Solidity smart contracts",
+  "description": "Phorva Veil: confidential balances, multi-send, bounded AI-agent payments and news-impact markets on the Zama FHEVM (BNB Chain)",
   "private": true,
   "license": "BSD-3-Clause-Clear",
   "type": "module",
@@ -13,13 +13,11 @@
   "keywords": [
     "fhevm",
     "zama",
-    "eth",
-    "ethereum",
-    "dapps",
-    "wallet",
-    "web3",
-    "typescript",
-    "hardhat"
+    "bnb-chain",
+    "privacy",
+    "ai-agents",
+    "prediction-markets",
+    "multisend"
   ],
   "engines": {
     "node": ">=22.23.4",
@@ -33,16 +31,16 @@
     "chain": "hardhat node --network hardhatMainnet",
     "clean": "rimraf ./artifacts ./cache ./coverage ./dist ./ignition/deployments ./*.tsbuildinfo",
     "compile": "hardhat build",
-    "deploy:localhost": "hardhat ignition deploy --network localhost ignition/modules/FHECounter.ts",
-    "deploy:sepolia": "hardhat ignition deploy --network sepolia ignition/modules/FHECounter.ts",
     "lint": "npm run lint:ts && npm run prettier:check",
     "lint:ts": "eslint .",
     "prettier:check": "prettier --check \"**/*.{js,json,md,ts,yml}\"",
     "prettier:write": "prettier --write \"**/*.{js,json,md,ts,yml}\"",
     "test": "hardhat test",
     "test:coverage": "hardhat test --coverage",
-    "verify:sepolia": "hardhat verify --network sepolia",
-    "deploy:bsc": "hardhat ignition deploy --network bscTestnet ignition/modules/PhantomyTreasury.ts"
+    "deploy:bsc": "hardhat ignition deploy --network bscTestnet ignition/modules/PhorvaVeil.ts",
+    "deploy:localhost": "hardhat ignition deploy --network localhost ignition/modules/PhorvaVeil.ts",
+    "export:artifact": "node scripts/export-artifact.mjs",
+    "verify:bsc": "hardhat verify --network bscTestnet"
   },
   "dependencies": {
     "@fhevm/solidity": "^0.14.9",

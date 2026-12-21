@@ -1,44 +1,77 @@
-# PHANTOMY Private Treasury
+# Phorva Veil
 
 **Autonomy without blind trust.**
 
-A confidential treasury where an AI agent can make permitted payments while balances, limits and amounts stay encrypted, built with Zama FHEVM for the BNB Privacy Hackathon (Zama track).
+One confidential ledger for a wallet, multi-send, bounded AI-agent payments and news-impact prediction markets.
+Amounts, limits and positions stay encrypted with the [Zama FHEVM](https://docs.zama.org/protocol). Built for the
+BNB Chain Privacy Hackathon (Zama track). **Testnet only, unaudited.**
 
-## How it works
-1. The owner deposits an encrypted amount and sets an encrypted per-payment limit.
-2. The agent submits an encrypted payment request.
-3. The contract checks the amount against the limit and balance without decrypting anything.
-4. If either check fails, zero is paid. Nothing is revealed about why.
-5. The owner can decrypt the balance and approval outcomes. Recipients see only their own balance.
+> Phorva Veil is the continuation of PHANTOMY Private Treasury. The PHANTOMY treasury idea (an agent that can pay
+> only inside encrypted limits) is now the per-user agent module of Phorva Veil.
 
-## Status
-- Contract and 6 treasury tests pass in Zama's local mock environment
-- Not yet deployed to a live testnet
-- Frontend: in progress
-- The ledger is encrypted accounting, not yet real token transfers
+## Modules
+
+| Module | Contract | What it does |
+| --- | --- | --- |
+| Wallet | `PhorvaLedger.sol` | Encrypted `tUSD` balances (testnet unit, no value), faucet, confidential transfer |
+| Multi-send | `PhorvaMultiSend.sol` | One transaction pays up to 20 recipients a different **encrypted** amount, all-or-nothing |
+| Agent | `PhorvaAgent.sol` | Appoint one agent with an **encrypted per-payment limit and cumulative budget**. Default-deny, revocable |
+| Markets | `PhorvaMarkets.sol` | News-impact markets: free forecasting with reputation, plus confidential positions (**side and amount encrypted**) |
+| Product | `PhorvaVeil.sol` | All modules in one contract sharing one encrypted ledger |
+
+An AI agent can act two ways, and never holds a user's keys: it prepares payloads for the user to sign, or it acts
+inside the encrypted limits the user set for it.
+
+## Demo story
+
+1. Claim test funds. The balance is a ciphertext only you can decrypt.
+2. Appoint an agent with limits: 300 per payment, 500 total (encrypted).
+3. The agent pays 200 (approved) and tries 400 (rejected, nothing revealed about why).
+4. Send one multi-send to several people with different hidden amounts.
+5. Create a news-impact market, take opposite hidden positions, reveal pool totals at close, resolve, claim.
+
+## Docs
+- [Privacy model](docs/privacy-model.md): what is encrypted, who can decrypt, what stays public
+- [Threat model](docs/threat-model.md): threats, mitigations and known gaps
+- [Demo script](docs/DEMO_SCRIPT.md)
 
 ## Run it
-Requires Node.js 22.23.4 or later.
+
+Requires Node.js 22.23.4 or later. Hardhat does not run natively on Android, so compile and test in GitHub Codespaces.
 
     npm install
     npm run compile
     npm test
 
-## Docs
-- [Privacy model](docs/privacy-model.md)
-- [Threat model](docs/threat-model.md)
+## Deploy to BNB testnet (chain 97)
 
-## Roadmap
-- Deploy to BNB Smart Chain testnet
-- Frontend with wallet connection
-- Cumulative spending budget per period
-- Confidential token integration (ERC-7984)
+Use a **fresh wallet** funded with tBNB. Never reuse a key that has been exposed. In Codespaces:
+
+    npm run compile
+    npm run export:artifact     # writes deploy/PhorvaVeil.json (ABI + bytecode)
+
+Then, from Termux (keys are read hidden and never saved):
+
+    bash deploy/run-veil.sh     # deploys, writes deploy/bsc-testnet.veil.json
+    bash deploy/flow-veil.sh    # end-to-end proof: agent payments, rejected payment, multi-send
+
+## Trust assumptions
+- One resolver account posts market outcomes (no oracle yet). Every market publishes its exact resolution rule.
+- Market creators and the resolver are set by the contract owner.
+- tUSD is faucet-minted accounting, not real money. There is no real-money trading here.
+- Pool totals become public after a market closes, which fixes the payout ratio. Individual stakes stay encrypted.
+
+## Status
+- All modules compile with solc 0.8.27.
+- The merged test suite (ledger, multi-send, agent, markets) has been written but **not yet run**. Run `npm test` and fix anything the FHEVM mock reports before deploying.
+- Not yet built: the new web app (the existing `frontend/` is still the PHANTOMY treasury UI), the news-to-market generator, the AI agent service.
+- Not building: P2P marketplace.
+
+## History: PHANTOMY testnet proof (legacy contract)
+- Contract: `0x5b789b8aad7dcbd496d34fc59c13e5b5592d71d9` on BNB Smart Chain testnet (chain 97)
+- Flow: encrypted deposit, encrypted limit, approved payment, rejected over-limit payment
+- Reproduce: `bash deploy/flow.sh` (treasury 800, recipient 200, request 1 approved, request 2 rejected)
+- The legacy files `deploy/PhantomyTreasury.json`, `deploy/bsc-testnet.json`, `deploy/flow.*` and `frontend/` stay until the frontend moves to PhorvaVeil.
 
 ## License
-BSD-3-Clause-Clear
-
-## Testnet proof (BNB Smart Chain testnet, chain 97)
-- Contract: `0x5b789b8aad7dcbd496d34fc59c13e5b5592d71d9`
-- Flow: encrypted deposit, encrypted limit, approved payment, rejected over-limit payment
-- Reproduce: `bash deploy/flow.sh` (decrypted results: treasury 800, recipient 200, request 1 approved, request 2 rejected)
-- Decryption uses Zama's relayer, so only the owner can read balances and outcomes
+BSD-3-Clause-Clear (see `LICENSE`). Contract source headers use MIT.
