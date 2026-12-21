@@ -3,147 +3,32 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PHANTOMY Private Treasury</title>
-  <meta name="description" content="A confidential treasury where an AI agent makes permitted payments while balances, limits and amounts stay encrypted. Built on Zama FHEVM, BNB Smart Chain testnet." />
-  <style>
-    :root {
-      --bg: #0b0a12;
-      --panel: #14121f;
-      --panel-2: #1b1830;
-      --line: #2a2646;
-      --text: #ece9ff;
-      --muted: #9a94c4;
-      --accent: #8b6cff;
-      --accent-2: #5ee6c4;
-      --warn: #ffb454;
-      --bad: #ff6b81;
-      --good: #5ee6c4;
-      color-scheme: dark;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: radial-gradient(900px 500px at 80% -10%, #231a52 0%, transparent 60%), var(--bg);
-      color: var(--text);
-      font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-    }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
-    header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-    .brand h1 { margin: 0; font-size: 22px; letter-spacing: .06em; }
-    .brand h1 span { color: var(--accent); }
-    .brand p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
-    button {
-      font: inherit; color: var(--text); background: var(--accent); border: 0; border-radius: 10px;
-      padding: 10px 16px; cursor: pointer; font-weight: 600;
-    }
-    button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
-    button:disabled { opacity: .45; cursor: not-allowed; }
-    button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
-    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 20px; }
-    .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
-    .chip b { color: var(--text); font-weight: 600; }
-    .chip.good { border-color: #1f5a4c; color: var(--good); }
-    .chip.warn { border-color: #5c4420; color: var(--warn); }
-    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
-    .card h2 { margin: 0 0 4px; font-size: 16px; }
-    .card .sub { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-    .card.locked { opacity: .55; }
-    label { display: block; font-size: 12.5px; color: var(--muted); margin: 10px 0 4px; }
-    input {
-      width: 100%; font: inherit; color: var(--text); background: var(--panel-2);
-      border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
-    }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
-    .kv:first-of-type { border-top: 0; }
-    .kv .k { color: var(--muted); }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
-    .enc { color: var(--accent); }
-    .clear { color: var(--good); font-weight: 700; }
-    a { color: var(--accent-2); }
-    #status { margin: 0 0 16px; min-height: 22px; font-size: 14px; }
-    #status.err { color: var(--bad); }
-    #status.ok { color: var(--good); }
-    #status.busy { color: var(--warn); }
-    .wide { grid-column: 1 / -1; }
-    ul.events { list-style: none; margin: 8px 0 0; padding: 0; }
-    ul.events li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
-    .legend { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); font-size: 13.5px; }
-    .legend h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
-    .legend ul { margin: 0; padding-left: 18px; }
-    footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
-  </style>
+  <title>Phorva Veil</title>
+  <meta name="description" content="Confidential balances, multi-send, bounded AI-agent payments and news-impact markets. Amounts stay encrypted with Zama FHE on BNB Smart Chain testnet." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171532'/%3E%3Cpath d='M6 11c4-5 8-5 10 0s6 5 10 0' fill='none' stroke='%235A44F2' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M6 20c4-5 8-5 10 0s6 5 10 0' fill='none' stroke='%23ECEAF4' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand">
-        <h1>PHANT<span>O</span>MY <small style="font-weight:400;color:var(--muted)">Private Treasury</small></h1>
-        <p>Autonomy without blind trust. Encrypted with Zama FHE on BNB Smart Chain testnet.</p>
-      </div>
-      <button id="connect">Connect wallet</button>
-    </header>
-
-    <div class="bar" id="chips"></div>
-    <p id="status" role="status"></p>
-
-    <div class="grid">
-      <section class="card" id="ownerCard">
-        <h2>Owner controls</h2>
-        <p class="sub">Fund the treasury and set the encrypted spending limit. Amounts are encrypted in your browser before they leave it.</p>
-        <label for="depAmt">Deposit amount (units)</label>
-        <input id="depAmt" inputmode="numeric" placeholder="1000" />
-        <div class="row"><button id="depBtn">Encrypt and deposit</button></div>
-        <label for="limAmt">Per-payment limit (units)</label>
-        <input id="limAmt" inputmode="numeric" placeholder="300" />
-        <div class="row"><button id="limBtn">Encrypt and set limit</button></div>
-      </section>
-
-      <section class="card" id="agentCard">
-        <h2>Agent request</h2>
-        <p class="sub">The agent asks to pay a recipient. The contract checks the encrypted amount against the encrypted limit and balance without decrypting.</p>
-        <label for="rcpt">Recipient address</label>
-        <input id="rcpt" placeholder="0x…" />
-        <label for="payAmt">Amount (units)</label>
-        <input id="payAmt" inputmode="numeric" placeholder="200" />
-        <div class="row"><button id="payBtn">Encrypt and request payment</button></div>
-      </section>
-
-      <section class="card wide" id="viewCard">
-        <h2>Private view</h2>
-        <p class="sub">Only permitted accounts can decrypt. You sign a request and Zama's key service returns the clear value to you alone.</p>
-        <div class="kv"><span class="k">Treasury balance</span><span id="vBal" class="mono enc">encrypted</span></div>
-        <div class="kv"><span class="k">Per-payment limit</span><span id="vLim" class="mono enc">encrypted</span></div>
-        <div class="kv"><span class="k">Your received balance</span><span id="vMine" class="mono enc">encrypted</span></div>
-        <div class="kv"><span class="k">Latest request approved?</span><span id="vApp" class="mono enc">encrypted</span></div>
-        <div class="row"><button class="ghost" id="revealBtn">Decrypt my view</button></div>
-      </section>
-
-      <section class="card wide">
-        <h2>What the chain shows everyone</h2>
-        <p class="sub">The public record: that requests happened, and opaque ciphertext handles instead of numbers.</p>
-        <div class="kv"><span class="k">Requests so far</span><span id="pCount" class="mono">-</span></div>
-        <div class="kv"><span class="k">Treasury balance handle</span><span id="pHandle" class="mono enc">-</span></div>
-        <ul class="events" id="events"></ul>
-      </section>
-
-      <section class="card wide">
-        <h2>Privacy at a glance</h2>
-        <div class="legend">
-          <div><h3>Encrypted</h3><ul><li>Treasury balance</li><li>Spending limit</li><li>Payment amounts</li><li>Recipient balances</li><li>Approval outcome</li></ul></div>
-          <div><h3>Public</h3><ul><li>Owner and agent addresses</li><li>Recipient addresses</li><li>That a request happened, and when</li></ul></div>
-          <div><h3>Not protected</h3><ul><li>Agent sees plaintext before encrypting</li><li>A stolen agent key can spend up to the limit</li><li>This version is an encrypted ledger, not token custody</li></ul></div>
-        </div>
-      </section>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="#/home" aria-label="Phorva Veil home">
+        <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2B2850"/><path d="M6 11c4-5 8-5 10 0s6 5 10 0" fill="none" stroke="#8D7DFF" stroke-width="3" stroke-linecap="round"/><path d="M6 20c4-5 8-5 10 0s6 5 10 0" fill="none" stroke="#ECEAF4" stroke-width="3" stroke-linecap="round"/></svg>
+        <span>Phorva Veil</span>
+      </a>
+      <nav id="nav" aria-label="Sections"></nav>
+      <p class="rail-note">Testnet only. tUSD has no value and nothing here has been audited.</p>
+    </aside>
+    <div class="main">
+      <header class="top">
+        <div id="chips" class="chips"></div>
+        <button id="connect" class="btn primary">Connect wallet</button>
+      </header>
+      <main id="view" tabindex="-1"></main>
     </div>
-
-    <footer>
-      Testnet prototype. Contract <a id="contractLink" target="_blank" rel="noreferrer noopener">-</a>.
-      See the repository docs for the privacy and threat models.
-    </footer>
   </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
