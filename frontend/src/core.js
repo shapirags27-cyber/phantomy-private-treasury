@@ -182,12 +182,13 @@ export function needWallet() {
   if (!state.account) throw new Error('Connect your wallet first.');
 }
 
-export const write = (functionName, args, value) => {
+export const write = async (functionName, args, value) => {
   needWallet();
-  return state.wallet.writeContract({
-    address: CONTRACT, abi, functionName, args, account: state.account, chain: viemBsc,
-    ...(value !== undefined ? { value } : {}),
-  });
+  const base = { address: CONTRACT, abi, functionName, args, account: state.account, ...(value !== undefined ? { value } : {}) };
+  // Estimate gas ourselves: encrypted calls are heavy and wallet-side estimation often fails with a vague
+  // "Internal JSON-RPC error". Our estimate also surfaces the real revert reason.
+  const estimate = await pub.estimateContractGas(base);
+  return state.wallet.writeContract({ ...base, chain: viemBsc, gas: (estimate * 13n) / 10n });
 };
 
 /** Run a transaction flow with consistent progress and result messages. Returns the hash, or null on failure. */

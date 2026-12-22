@@ -20,7 +20,7 @@ export async function mount(root) {
         <div class="kv"><span class="k">Roles</span><span>${roles.length ? esc(roles.join(', ')) : 'Regular user'}</span></div>
         <div class="kv"><span class="k">Network</span><span>BNB Smart Chain testnet (97)</span></div>
         <div class="kv"><span class="k">Contract</span><span><a class="mono" target="_blank" rel="noreferrer noopener" href="${EXPLORER}/address/${CONTRACT}">${esc(CONTRACT)}</a></span></div>
-        <div class="kv"><span class="k">Markets created</span><span>${esc(count)}</span></div>
+        <div class="kv"><span class="k">Markets on Veil (everyone)</span><span>${esc(count)}</span></div>
         <div class="kv"><span class="k">Bonds to withdraw</span><span>${esc((Number(owed) / 1e18).toString())} tBNB ${owed > 0n ? '<button class="btn small" id="withdraw" style="margin-left:8px">Withdraw</button>' : ''}</span></div>
         <div id="err2"></div>
       </section>
