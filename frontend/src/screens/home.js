@@ -1,10 +1,19 @@
-import { state, esc, read, secret, unveil, revealBalance, fmt, loadActivity, activityHtml, tx, write, friendly, notify } from '../core.js';
+import { pub, state, esc, read, secret, unveil, revealBalance, fmt, loadActivity, activityHtml, tx, write, friendly, notify } from '../core.js';
 import { head, refresh } from './util.js';
 
 export async function mount(root, alive) {
   root.innerHTML = `
     ${head('Your confidential balance', 'Phorva Veil keeps what you hold, send and bet encrypted. The chain shows that things happened. It never shows how much.')}
     <div class="stack">
+      <section class="sheet" id="start">
+        <h2>Start in three steps</h2>
+        <ol class="lede" style="padding-left:20px;margin:8px 0">
+          <li>Connect your wallet and switch it to BNB Smart Chain Testnet (the Connect button adds it for you).</li>
+          <li>Get free test BNB for gas at <a href="https://www.bnbchain.org/en/testnet-faucet" target="_blank" rel="noreferrer noopener">the BNB testnet faucet</a>. Publishing a market also locks a 0.02 tBNB bond that you get back.</li>
+          <li>Claim 1,000 test tUSD below, then send, forecast or take a hidden position.</li>
+        </ol>
+        <p class="hint" id="gasHint">${state.account ? 'Checking your test BNB…' : ''}</p>
+      </section>
       <section class="sheet layered" id="bal">
         <h2>Balance</h2>
         <div class="balance">${secret('bal', 'Encrypted balance')}<small>tUSD</small></div>
@@ -35,6 +44,14 @@ export async function mount(root, alive) {
     </div>`;
 
   if (state.balance != null) unveil(root, 'bal', fmt(state.balance));
+  if (state.account) {
+    pub.getBalance({ address: state.account }).then((b) => {
+      const el = root.querySelector('#gasHint');
+      if (!el || !alive()) return;
+      const n = Number(b) / 1e18;
+      el.textContent = n < 0.001 ? `Your wallet has ${n} test BNB on this network. You need some before any action works.` : `Your wallet has ${n.toFixed(4)} test BNB for gas.`;
+    }).catch(() => {});
+  }
 
   root.querySelector('#reveal').addEventListener('click', async () => {
     try {
