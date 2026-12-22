@@ -1,17 +1,21 @@
 name: Keeper (auto-resolver)
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,37 * * * *' # twice an hour, off the busy :00 mark; each run keeps working for ~28 minutes
+  push:
+    paths:
+      - 'keeper/**'
+      - 'deploy/bsc-testnet.veil.json'
   workflow_dispatch:
 concurrency:
   group: keeper
-  cancel-in-progress: false
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,3 +25,4 @@ jobs:
       - run: node keeper/keeper.mjs
         env:
           KEEPER_KEY: ${{ secrets.KEEPER_KEY }}
+          LOOP_MINUTES: '28'

@@ -140,16 +140,26 @@ async function step(id) {
   }
 }
 
-const count = Number(await read('marketCount'));
-console.log(`keeper ${account.address} on ${CONTRACT}: ${count} markets`);
-const bal = await publicClient.getBalance({ address: account.address });
-console.log(`keeper gas balance: ${Number(bal) / 1e18} tBNB`);
-for (let id = 0; id < count; id++) {
-  try {
-    await step(BigInt(id));
-  } catch (e) {
-    console.log(`market ${id}: ${String(e.shortMessage || e.message).split('\n')[0]} (will retry next run)`);
-    await sleep(500);
+async function runOnce() {
+  const count = Number(await read('marketCount'));
+  console.log(`keeper ${account.address} on ${CONTRACT}: ${count} markets`);
+  const bal = await publicClient.getBalance({ address: account.address });
+  console.log(`keeper gas balance: ${Number(bal) / 1e18} tBNB`);
+  for (let id = 0; id < count; id++) {
+    try {
+      await step(BigInt(id));
+    } catch (e) {
+      console.log(`market ${id}: ${String(e.shortMessage || e.message).split('\n')[0]} (will retry next pass)`);
+      await sleep(500);
+    }
   }
 }
+
+// LOOP_MINUTES keeps the keeper working for a whole window (one GitHub trigger covers many passes).
+const loopMinutes = Number(process.env.LOOP_MINUTES || 0);
+const stopAt = Date.now() + loopMinutes * 60 * 1000;
+do {
+  await runOnce();
+  if (loopMinutes && Date.now() < stopAt) await sleep(90_000);
+} while (loopMinutes && Date.now() < stopAt);
 console.log('keeper run done');
