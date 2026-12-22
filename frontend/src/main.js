@@ -1,5 +1,5 @@
 import './styles.css';
-import { bus, state, connect, initWallet, short, esc, notify, same, CONTRACT, EXPLORER } from './core.js';
+import { bus, state, connect, disconnect, initWallet, short, esc, notify, same, CONTRACT, EXPLORER } from './core.js';
 import * as home from './screens/home.js';
 import * as wallet from './screens/wallet.js';
 import * as send from './screens/send.js';
@@ -52,6 +52,7 @@ function renderChips() {
   const btn = document.getElementById('connect');
   btn.textContent = state.account ? short(state.account) : 'Connect wallet';
   btn.disabled = !!state.account;
+  document.getElementById('disconnect').hidden = !state.account;
 }
 
 export async function render() {
@@ -95,6 +96,7 @@ bus.addEventListener('busy', () => {
   });
 });
 document.getElementById('connect').addEventListener('click', connect);
+document.getElementById('disconnect').addEventListener('click', () => disconnect('manual'));
 
 initWallet().finally(render);
 void CONTRACT;

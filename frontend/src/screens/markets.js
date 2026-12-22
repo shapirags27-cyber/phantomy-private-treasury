@@ -94,7 +94,7 @@ function card({ id, m, mine }) {
     </div>
     <details><summary>How this market resolves</summary>
       <p style="margin-top:8px">${esc(m.resolutionRule)}</p>
-      ${m.asset ? `<p class="hint">Settled automatically: ${esc(m.asset)}/USD ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))} at ${esc(when(m.resolveAfter))}.</p>` : '<p class="hint">Text-only market: settled by hand, with refunds if nobody settles within 7 days.</p>'}
+      ${ruleHint(m)}
       ${m.newsSource ? `<p class="hint">Triggered by: ${esc(m.newsSource)}</p>` : ''}
     </details>
     <div>
@@ -108,6 +108,18 @@ function card({ id, m, mine }) {
       <span class="mono" data-mine></span>
     </div>
   </article>`;
+}
+
+function ruleHint(m) {
+  if (!m.asset) return '<p class="hint">Text-only market: settled by hand, with refunds if nobody settles within 7 days.</p>';
+  const at = esc(when(m.resolveAfter));
+  const k = Number(m.kind);
+  let line;
+  if (k === 1) line = `${esc(m.asset)} beats ${esc(m.asset2)} in percentage change since creation`;
+  else if (k === 2) line = `${esc(m.asset)} moves at least ${esc(String(Number(m.targetPrice) / 100))}% from $${esc(String(Number(m.baselinePrice) / 1e8))}, up or down`;
+  else line = `${esc(m.asset)}/USD ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))}`;
+  const ai = (m.newsSource || '').startsWith('Phorva AI curator') ? ' Published by the Phorva AI curator from live news.' : '';
+  return `<p class="hint">Settled automatically from live prices: YES if ${line}, measured ${at}.${ai}</p>`;
 }
 
 export async function mount(root, alive) {

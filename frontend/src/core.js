@@ -83,7 +83,12 @@ export function friendly(e) {
   const m = raw.match(/reverted with the following reason:\s*([^\n]+)/);
   if (m) return m[1];
   if (/User rejected|denied/i.test(raw)) return 'You cancelled the request in your wallet.';
-  if (raw === 'NO_GAS' || /Internal JSON-RPC error/i.test(raw)) return 'Your wallet has no test BNB (tBNB) on BNB testnet, so it cannot pay gas. Get free tBNB at https://www.bnbchain.org/en/testnet-faucet, then try again.';
+  if (raw === 'NO_GAS') return 'Your wallet has no test BNB (tBNB) on BNB testnet, so it cannot pay gas. Get free tBNB at https://www.bnbchain.org/en/testnet-faucet, then try again.';
+  if (/Internal JSON-RPC error|internal error was received/i.test(raw)) {
+    const code = e?.code ?? e?.cause?.code ?? '';
+    console.error('wallet internal error', e);
+    return `The wallet could not send this transaction (internal error ${code}). Reload the page, check the wallet is on BNB testnet, and try again. If it repeats, send the support team this code.`;
+  }
   if (/insufficient funds/i.test(raw)) return 'Your wallet has too little tBNB to pay for gas. Get some from a BNB testnet faucet.';
   return raw.split('\n')[0];
 }
@@ -136,7 +141,28 @@ export async function loadRoles() {
   }
 }
 
+const IDLE_MS = 10 * 60 * 1000;
+let lastActive = Date.now();
+let idleTimer = null;
+
+function buildSession(account) {
+  state.account = account;
+  state.balance = null;
+  state.wallet = createWalletClient({ account, chain: viemBsc, transport: custom(provider) });
+  state.sdk = new ZamaSDK(
+    createConfig({
+      chains: [bscTestnet],
+      publicClient: pub,
+      walletClient: state.wallet,
+      storage: memoryStorage,
+      relayers: { [bscTestnet.id]: web() },
+    }),
+  );
+}
+
+/** Connect and sign in. Signing proves control of the account; it costs no gas and sends nothing on-chain. */
 export async function connect() {
+  hideSessionModal();
   provider = await discoverProvider();
   if (!provider) {
     notify('No wallet found. Open this page in the MetaMask app browser, or install the MetaMask extension, then reload.', 'err');
@@ -146,29 +172,75 @@ export async function connect() {
     notify('Connecting…', 'busy');
     const [account] = await provider.request({ method: 'eth_requestAccounts' });
     await ensureChain(provider);
-    state.account = account;
-    state.balance = null;
-    state.wallet = createWalletClient({ account, chain: viemBsc, transport: custom(provider) });
-    state.sdk = new ZamaSDK(
-      createConfig({
-        chains: [bscTestnet],
-        publicClient: pub,
-        walletClient: state.wallet,
-        storage: memoryStorage,
-        relayers: { [bscTestnet.id]: web() },
-      }),
-    );
+    notify('Approve the sign-in message in your wallet. It is free and sends no transaction.', 'busy');
+    const message = `Sign in to Phorva Veil\n\nThis proves you control ${account}.\nIt costs no gas and sends no transaction.\nTime: ${new Date().toISOString()}`;
+    const hex = '0x' + Array.from(new TextEncoder().encode(message)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    await provider.request({ method: 'personal_sign', params: [hex, account] });
+    buildSession(account);
     await loadRoles();
+    touch();
+    startIdleWatch();
     notify('');
     bus.dispatchEvent(new Event('session'));
   } catch (e) {
-    notify(`Could not connect. ${esc(friendly(e))}`, 'err');
+    state.account = null;
+    notify(`Could not sign in. ${esc(friendly(e))}`, 'err');
   }
+}
+
+/** Forget this wallet in the app (and ask the wallet to revoke the site's access). */
+export async function disconnect(reason = 'manual') {
+  const had = !!state.account;
+  state.account = null;
+  state.wallet = null;
+  state.sdk = null;
+  state.balance = null;
+  try {
+    if (reason !== 'wallet') await provider?.request?.({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] });
+  } catch { /* not supported by every wallet */ }
+  bus.dispatchEvent(new Event('session'));
+  if (!had) return;
+  if (reason === 'idle') showSessionModal();
+  else notify('Disconnected. Connect again to sign in.', 'ok');
+}
+
+const touch = () => { lastActive = Date.now(); };
+function startIdleWatch() {
+  if (idleTimer) return;
+  ['pointerdown', 'keydown', 'touchstart', 'scroll', 'visibilitychange'].forEach((ev) =>
+    window.addEventListener(ev, touch, { passive: true }),
+  );
+  idleTimer = setInterval(() => {
+    if (state.account && !state.busy && Date.now() - lastActive > IDLE_MS) disconnect('idle');
+  }, 15000);
+}
+
+function showSessionModal() {
+  if (document.getElementById('sessionModal')) return;
+  const el = document.createElement('div');
+  el.id = 'sessionModal';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.style.cssText = 'position:fixed;inset:0;background:rgba(23,21,50,.72);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px';
+  el.innerHTML = `<div class="sheet" style="max-width:380px;width:100%">
+    <h2>Session ended</h2>
+    <p class="lede">You were away for 10 minutes, so we signed you out to protect your balance. Sign in again to continue.</p>
+    <div class="row" style="margin-top:14px"><button class="btn primary" id="signInAgain">Sign in</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('#signInAgain').addEventListener('click', () => connect());
+}
+function hideSessionModal() {
+  document.getElementById('sessionModal')?.remove();
 }
 
 export async function initWallet() {
   provider = await discoverProvider();
-  provider?.on?.('accountsChanged', () => location.reload());
+  provider?.on?.('accountsChanged', (accs) => {
+    if (!state.account) return;
+    if (!accs?.length) return disconnect('wallet');
+    if (accs[0].toLowerCase() !== state.account.toLowerCase()) location.reload();
+  });
   provider?.on?.('chainChanged', () => location.reload());
   await loadRoles();
 }
@@ -188,7 +260,9 @@ export const write = async (functionName, args, value) => {
   // Estimate gas ourselves: encrypted calls are heavy and wallet-side estimation often fails with a vague
   // "Internal JSON-RPC error". Our estimate also surfaces the real revert reason.
   const estimate = await pub.estimateContractGas(base);
-  return state.wallet.writeContract({ ...base, chain: viemBsc, gas: (estimate * 13n) / 10n });
+  // Legacy gas pricing: BSC testnet has a flat gas price and some wallets fail on EIP-1559 fee fields.
+  const gasPrice = ((await pub.getGasPrice()) * 12n) / 10n;
+  return state.wallet.writeContract({ ...base, chain: viemBsc, gas: (estimate * 13n) / 10n, gasPrice });
 };
 
 /** Run a transaction flow with consistent progress and result messages. Returns the hash, or null on failure. */

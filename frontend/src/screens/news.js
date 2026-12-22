@@ -1,33 +1,32 @@
 import { state, esc, read, pub, tx, write, friendly, notify } from '../core.js';
 import { head, needsWallet } from './util.js';
 
-// Horizon = when the price is measured. Trading closes earlier (a quarter of the horizon, at least 5 minutes),
-// so nobody can trade after the answer is mostly visible.
+// Horizon = when the result is measured. Trading closes earlier (a quarter of the horizon, at least 10 minutes),
+// so nobody can trade once the answer is mostly visible.
 const WINDOWS = [
-  [1800, '30 minutes (for demos)'],
-  [21600, '6 hours'],
+  [10800, '3 hours'],
   [86400, '24 hours'],
+  [1800, '30 minutes (for demos)'],
 ];
-const span = (s) => (s < 3600 ? `${s / 60} minutes` : `${s / 3600} hour${s === 3600 ? '' : 's'}`);
-const ASSETS = { BTC: ['Bitcoin', 'bitcoin'], ETH: ['Ethereum', 'ethereum'], BNB: ['BNB', 'binancecoin'] };
+const span = (s) => (s < 3600 ? `${s / 60} minutes` : s < 86400 ? `${s / 3600} hours` : `${s / 86400} day${s === 86400 ? '' : 's'}`);
+const ASSETS = {
+  BTC: ['Bitcoin', 'bitcoin'],
+  ETH: ['Ethereum', 'ethereum'],
+  SOL: ['Solana', 'solana'],
+  BNB: ['BNB', 'binancecoin'],
+};
 
-// Rule-based drafting (no AI model in the browser): each draft is a price market the keeper can settle automatically.
-// kind 'fall': YES if the price ends below baseline*(1-pct). kind 'rise': YES if it ends at or above baseline*(1+pct).
+// Rule-based drafting (no AI model in the browser). Each spec is kind:A:x
+//   fall/rise:A:pct  -> price threshold     move:A:bps -> moves at least x bps either way     rel:A:B -> A beats B
 const PLAYBOOKS = [
-  {
-    test: /\b(fed|fomc|rate cut|rate hike|interest rate|inflation|cpi|central bank)\b/i,
-    drafts: [['BTC', 'fall', 3], ['ETH', 'fall', 4], ['BTC', 'rise', 2]],
-  },
-  {
-    test: /\b(etf|sec|approval|approves|regulat|ban|lawsuit|court)\b/i,
-    drafts: [['BTC', 'rise', 2], ['BNB', 'rise', 2], ['ETH', 'rise', 3]],
-  },
-  {
-    test: /\b(hack|exploit|breach|stolen|drained|outage)\b/i,
-    drafts: [['BNB', 'fall', 3], ['ETH', 'fall', 3], ['BTC', 'fall', 2]],
-  },
+  { test: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|tariff|central bank|jobs report|recession)\b/i,
+    drafts: ['move:BTC:200', 'fall:BTC:3', 'rel:ETH:BTC', 'move:ETH:300'] },
+  { test: /\b(etf|sec |approval|approves|approved|regulat|lawsuit|court|ban|bill)\b/i,
+    drafts: ['rise:BTC:2', 'rise:ETH:3', 'rel:SOL:ETH', 'move:BNB:300'] },
+  { test: /\b(hack|exploit|breach|stolen|drained|outage|liquidat)\b/i,
+    drafts: ['fall:BNB:3', 'fall:ETH:3', 'move:BTC:200'] },
 ];
-const FALLBACK = [['BTC', 'rise', 1], ['ETH', 'rise', 1]];
+const FALLBACK = ['move:BTC:200', 'rel:SOL:BTC', 'rise:ETH:2'];
 
 async function livePrices() {
   const ids = Object.values(ASSETS).map((a) => a[1]).join(',');
@@ -37,20 +36,38 @@ async function livePrices() {
   return Object.fromEntries(Object.entries(ASSETS).map(([sym, [, id]]) => [sym, d[id]?.usd]));
 }
 const usd = (n) => `$${n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 4 : 2 })}`;
+const TAIL =
+  'The keeper reads CoinGecko, cross-checks Coinbase where it can, and posts the numbers as evidence. Anyone can dispute within the dispute window.';
 
-function makeDraft([sym, kind, pct], baseline, w) {
-  const name = ASSETS[sym][0];
-  const factor = kind === 'fall' ? 1 - pct / 100 : 1 + pct / 100;
-  const target = baseline * factor;
-  const q =
-    kind === 'fall'
-      ? `Will ${name} fall at least ${pct}% within ${span(w)}?`
-      : `Will ${name} rise at least ${pct}% within ${span(w)}?`;
-  const r =
-    `${name} was ${usd(baseline)} (CoinGecko) when this market was created. YES if the ${sym}/USD price ${span(w)} later is ` +
-    `${kind === 'fall' ? 'below' : 'at or above'} ${usd(target)}. Otherwise NO. The keeper reads the price from CoinGecko, ` +
-    `cross-checks Coinbase, and posts it as evidence. Anyone can dispute within the dispute window.`;
-  return { q, r, sym, baseline, target, yesIfBelow: kind === 'fall' };
+function makeDraft(spec, prices, w) {
+  const [kind, A, x] = spec.split(':');
+  const nameA = ASSETS[A][0];
+  const baseline = prices[A];
+  const common = { sym: A, baseline, asset2: '', baseline2: 0, kind: 0, target: 0, bps: 0, yesIfBelow: false };
+  if (kind === 'fall' || kind === 'rise') {
+    const pct = Number(x);
+    const target = baseline * (kind === 'fall' ? 1 - pct / 100 : 1 + pct / 100);
+    return {
+      ...common, target, yesIfBelow: kind === 'fall',
+      q: `Will ${nameA} ${kind} at least ${pct}% within ${span(w)}?`,
+      r: `${nameA} was ${usd(baseline)} when this market was created. YES if the ${A}/USD price ${span(w)} later is ${kind === 'fall' ? 'below' : 'at or above'} ${usd(target)}. Otherwise NO. ${TAIL}`,
+    };
+  }
+  if (kind === 'move') {
+    const bps = Number(x);
+    return {
+      ...common, kind: 2, bps,
+      q: `Will ${nameA} move at least ${bps / 100}% (up or down) within ${span(w)}?`,
+      r: `${nameA} was ${usd(baseline)} when this market was created. YES if its price ${span(w)} later differs from that by ${bps / 100}% or more in either direction. Otherwise NO. ${TAIL}`,
+    };
+  }
+  const B = x;
+  const nameB = ASSETS[B][0];
+  return {
+    ...common, kind: 1, asset2: B, baseline2: prices[B],
+    q: `Will ${nameA} outperform ${nameB} over the next ${span(w)}?`,
+    r: `${nameA} was ${usd(baseline)} and ${nameB} was ${usd(prices[B])} when this market was created. YES if ${A}'s percentage change over ${span(w)} is greater than ${B}'s. Otherwise NO. ${TAIL}`,
+  };
 }
 
 export async function mount(root) {
@@ -59,14 +76,15 @@ export async function mount(root) {
   const bondText = `${Number(bond) / 1e18} tBNB`;
 
   root.innerHTML = `
-    ${head('News', 'Paste a headline. Get price markets with a rule a program can check. Anyone can publish one.')}
+    ${head('News', 'Paste a headline and get markets a program can settle: a price level, a move of a given size, or one coin beating another.')}
     <div class="stack">
       <section class="sheet">
         <h2>Headline</h2>
-        <p class="lede">Drafts come from simple rules in your browser, not an AI model, and use today's live price as the starting point. Publishing locks a ${esc(bondText)} bond that you get back once the market settles. Spam or unresolvable markets can lose it.</p>
+        <p class="lede">Drafts come from simple rules in your browser, not an AI model, and start from today's live prices. Publishing locks a ${esc(bondText)} bond that you get back once the market settles. Spam or unresolvable markets can lose it.</p>
+        <p class="hint">Phorva also publishes about six markets a day by itself from live crypto news. They appear on the Markets page.</p>
         <label for="headline">Headline or news link</label>
         <textarea id="headline" placeholder="Federal Reserve cuts interest rates by 25 basis points"></textarea>
-        <label for="window">Price is measured after</label>
+        <label for="window">Result is measured after</label>
         <select id="window">${WINDOWS.map(([s, l], i) => `<option value="${s}" ${i === 0 ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <div class="row" style="margin-top:14px"><button class="btn primary" id="draft">Draft markets</button></div>
         <div id="err"></div>
@@ -95,9 +113,10 @@ export async function mount(root) {
       return;
     }
     const w = Number(root.querySelector('#window').value);
-    const items = (PLAYBOOKS.find((p) => p.test.test(headline))?.drafts ?? FALLBACK)
-      .filter(([sym]) => prices[sym])
-      .map((d) => makeDraft(d, prices[d[0]], w));
+    const specs = (PLAYBOOKS.find((p) => p.test.test(headline))?.drafts ?? FALLBACK).filter((sp) =>
+      sp.split(':').filter((t) => ASSETS[t]).every((t) => prices[t]),
+    );
+    const items = specs.map((sp) => makeDraft(sp, prices, w));
     root.querySelector('#draftCard').hidden = false;
     root.querySelector('#who').textContent = state.account
       ? `Publishing needs ${bondText} (refundable) plus a little gas.`
@@ -115,16 +134,19 @@ export async function mount(root) {
       btn.addEventListener('click', async () => {
         const m = items[+btn.dataset.i];
         const hash = await tx('Publish market', async () => {
-          const block = await pub.getBlock();
-          const now = block.timestamp;
-          const closeAfter = BigInt(Math.max(300, Math.floor(w / 4)));
+          const now = (await pub.getBlock()).timestamp;
+          const closeAfter = BigInt(Math.max(600, Math.floor(w / 4)));
+          const e8 = (n) => BigInt(Math.round(n * 1e8));
           const input = {
             question: m.q,
             resolutionRule: m.r,
             newsSource: headline.slice(0, 160),
             asset: m.sym,
-            baselinePrice: BigInt(Math.round(m.baseline * 1e8)),
-            targetPrice: BigInt(Math.round(m.target * 1e8)),
+            asset2: m.asset2,
+            kind: m.kind,
+            baselinePrice: e8(m.baseline),
+            baselinePrice2: m.baseline2 ? e8(m.baseline2) : 0n,
+            targetPrice: m.kind === 2 ? BigInt(m.bps) : m.kind === 0 ? e8(m.target) : 0n,
             yesIfBelow: m.yesIfBelow,
             closeTime: now + closeAfter,
             resolveAfter: now + BigInt(w),
@@ -139,5 +161,4 @@ export async function mount(root) {
       }),
     );
   });
-  void read;
 }
