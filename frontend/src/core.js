@@ -83,6 +83,7 @@ export function friendly(e) {
   const m = raw.match(/reverted with the following reason:\s*([^\n]+)/);
   if (m) return m[1];
   if (/User rejected|denied/i.test(raw)) return 'You cancelled the request in your wallet.';
+  if (raw === 'NO_GAS' || /Internal JSON-RPC error/i.test(raw)) return 'Your wallet has no test BNB (tBNB) on BNB testnet, so it cannot pay gas. Get free tBNB at https://www.bnbchain.org/en/testnet-faucet, then try again.';
   if (/insufficient funds/i.test(raw)) return 'Your wallet has too little tBNB to pay for gas. Get some from a BNB testnet faucet.';
   return raw.split('\n')[0];
 }
@@ -196,6 +197,10 @@ export async function tx(label, fn) {
   bus.dispatchEvent(new Event('busy'));
   try {
     needWallet();
+    const gas = await pub.getBalance({ address: state.account });
+    if (gas < 1_000_000_000_000_000n) {
+      throw new Error('NO_GAS');
+    }
     notify(`${label}: confirm in your wallet…`, 'busy');
     const hash = await fn((msg) => notify(`${label}: ${esc(msg)}`, 'busy'));
     notify(`${label}: waiting for the network…`, 'busy');
