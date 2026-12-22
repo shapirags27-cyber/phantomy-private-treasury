@@ -36,10 +36,10 @@ function actor(name, key) {
 const owner = actor('owner', OWNER_KEY); // creator + resolver (deployer) + the YES trader
 const agent = actor('agent', AGENT_KEY); // the NO trader
 
-async function send(who, functionName, args, { optional = false } = {}) {
+async function send(who, functionName, args, { optional = false, value } = {}) {
   try {
     const hash = await who.walletClient.writeContract({
-      address: CONTRACT, abi: art.abi, functionName, args, account: who.account, chain,
+      address: CONTRACT, abi: art.abi, functionName, args, account: who.account, chain, ...(value !== undefined ? { value } : {}),
     });
     const r = await publicClient.waitForTransactionReceipt({ hash });
     console.log(`  ${who.name} ${functionName}: ${r.status} (${hash})`);
@@ -79,16 +79,30 @@ console.log('Contract:', CONTRACT);
 console.log('Owner (creator, resolver, YES trader):', owner.account.address);
 console.log('Agent (NO trader):', agent.account.address);
 
+await send(owner, 'setDisputeWindow', [300n], { optional: true }); // shorter window for the live proof
 console.log('1. Owner creates a short-lived news-impact market (closes in ~4 min)');
 const t0 = await chainNow();
 const closeTime = t0 + 240n;
-await send(owner, 'createMarket', [
-  'Will BTC fall 3% within 24h of the rate-cut announcement?',
-  'BTC/USD CoinGecko close at T+24h is at least 3% below the close at the announcement.',
-  'Fed announces rate cut (demo)',
-  closeTime,
-  closeTime,
-]);
+const resolveAfter = closeTime + 600n; // measurement is always after trading closes
+const BOND = await read('BOND');
+await send(
+  owner,
+  'createMarket',
+  [
+    {
+      question: 'Will BTC fall 3% within 24h of the rate-cut announcement?',
+      resolutionRule: 'BTC/USD price on CoinGecko at the measurement time is below the target price (a fall of 3% or more).',
+      newsSource: 'Fed announces rate cut (demo)',
+      asset: 'BTC',
+      baselinePrice: 100000_00000000n,
+      targetPrice: 97000_00000000n,
+      yesIfBelow: true,
+      closeTime,
+      resolveAfter,
+    },
+  ],
+  { value: BOND },
+);
 const id = (await read('marketCount')) - 1n;
 console.log(`  market id: ${id}`);
 
@@ -152,10 +166,22 @@ const noPool = pick(noHandle);
 console.log(`  revealed pools: YES ${yesPool / U} tUSD, NO ${noPool / U} tUSD (expect 100 and 40)`);
 await send(owner, 'finalizeMarket', [id, yesPool, noPool, pub.decryptionProof]);
 
-console.log('8. Resolver posts the outcome: YES wins');
-await send(owner, 'resolveMarket', [id, true]);
+console.log('8. Keeper proposes YES with evidence, dispute window passes, anyone finalizes');
+{
+  const wait = async (ts) => {
+    while ((await chainNow()) < ts) await new Promise((r) => setTimeout(r, 5000));
+  };
+  await wait(resolveAfter + 2n);
+  await send(owner, 'proposeResult', [id, true, 'demo: BTC=96500 (CoinGecko)']);
+  const window = await read('disputeWindow');
+  const proposedAt = (await read('getMarket', [id])).proposedAt;
+  await wait(proposedAt + window + 2n);
+  await send(owner, 'finalizeResult', [id]);
+}
 const m = await read('getMarket', [id]);
-console.log(`  status: ${m.status} (expect 3 = Resolved), payout ratio: ${m.payoutRatioBps} bps (expect 14000)`);
+console.log(`  status: ${m.status} (expect 5 = Resolved), payout ratio: ${m.payoutRatioBps} bps (expect 14000)`);
+console.log('  creator bond released:');
+await send(owner, 'releaseBond', [id]);
 
 console.log('9. Both claim; winner is paid in encrypted balance, loser gets nothing');
 await send(owner, 'claim', [id]);

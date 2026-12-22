@@ -1,0 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { createPublicClient, createWalletClient, http } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { bscTestnet } from 'viem/chains';
+const here = (f) => new URL(f, import.meta.url);
+const art = JSON.parse(readFileSync(here('./PhorvaVeil.json'), 'utf8'));
+const { address } = JSON.parse(readFileSync(here('./bsc-testnet.veil.json'), 'utf8'));
+const { OWNER_KEY, KEEPER_ADDR } = process.env;
+const RPC = process.env.RPC_URL || 'https://bsc-testnet-dataseed.bnbchain.org';
+const account = privateKeyToAccount(OWNER_KEY.startsWith('0x') ? OWNER_KEY : `0x${OWNER_KEY}`);
+const pc = createPublicClient({ chain: bscTestnet, transport: http(RPC) });
+const wc = createWalletClient({ account, chain: bscTestnet, transport: http(RPC) });
+const hash = await wc.writeContract({ address, abi: art.abi, functionName: 'setResolver', args: [KEEPER_ADDR] });
+await pc.waitForTransactionReceipt({ hash });
+console.log('resolver is now', await pc.readContract({ address, abi: art.abi, functionName: 'resolver' }));

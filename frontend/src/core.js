@@ -17,7 +17,7 @@ export const U = 1_000_000n; // 1 tUSD = 1e6 base units
 export const MAX_AMOUNT = 1_000_000n * U;
 export const ZERO_HANDLE = `0x${'0'.repeat(64)}`;
 export const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
-export const STATUS = ['Open', 'Closed', 'Finalized', 'Resolved', 'Voided'];
+export const STATUS = ['Open', 'Closed', 'Finalized', 'Proposed', 'Disputed', 'Resolved', 'Voided'];
 
 export const bus = new EventTarget();
 export const pub = createPublicClient({ chain: viemBsc, transport: http(RPC) });
@@ -128,12 +128,8 @@ async function ensureChain(p) {
 
 export async function loadRoles() {
   try {
-    const [owner, resolver, isCreator] = await Promise.all([
-      read('owner'),
-      read('resolver'),
-      state.account ? read('isMarketCreator', [state.account]) : false,
-    ]);
-    Object.assign(state, { owner, resolver, isCreator });
+    const [owner, resolver] = await Promise.all([read('owner'), read('resolver')]);
+    Object.assign(state, { owner, resolver });
   } catch {
     /* public RPC hiccup: screens degrade gracefully */
   }
@@ -185,9 +181,12 @@ export function needWallet() {
   if (!state.account) throw new Error('Connect your wallet first.');
 }
 
-export const write = (functionName, args) => {
+export const write = (functionName, args, value) => {
   needWallet();
-  return state.wallet.writeContract({ address: CONTRACT, abi, functionName, args, account: state.account, chain: viemBsc });
+  return state.wallet.writeContract({
+    address: CONTRACT, abi, functionName, args, account: state.account, chain: viemBsc,
+    ...(value !== undefined ? { value } : {}),
+  });
 };
 
 /** Run a transaction flow with consistent progress and result messages. Returns the hash, or null on failure. */

@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import { network } from 'hardhat';
 
 const U = 1_000_000n; // 1 tUSD = 1e6 base units
-const STATUS = { Open: 0, Closed: 1, Finalized: 2, Resolved: 3, Voided: 4 } as const;
+const STATUS = { Open: 0, Closed: 1, Finalized: 2, Proposed: 3, Disputed: 4, Resolved: 5, Voided: 6 } as const;
+const BOND = 20_000_000_000_000_000n; // 0.02 tBNB
 
 void describe('PhorvaVeil', async function () {
   const connection = await network.create();
@@ -56,16 +57,32 @@ void describe('PhorvaVeil', async function () {
     );
   }
 
-  async function newMarket(veil: Awaited<ReturnType<typeof deploy>>, closeIn = 1000n) {
+  function marketInput(now: bigint, closeIn = 1000n, asset = '') {
+    return {
+      question: 'Will BTC fall 3% within 24h of the rate-cut announcement?',
+      resolutionRule: 'BTC/USD price on CoinGecko at the measurement time is below the target price.',
+      newsSource: 'Fed announces rate cut',
+      asset,
+      baselinePrice: asset ? 100_000_00000000n : 0n,
+      targetPrice: asset ? 97_000_00000000n : 0n,
+      yesIfBelow: true,
+      closeTime: now + closeIn,
+      resolveAfter: now + closeIn + 600n,
+    };
+  }
+
+  async function newMarket(veil: Awaited<ReturnType<typeof deploy>>, closeIn = 1000n, account = owner) {
     const now = (await publicClient.getBlock()).timestamp;
-    await veil.write.createMarket([
-      'Will BTC fall 3% within 24h of the rate-cut announcement?',
-      'BTC/USD CoinGecko close at T+24h is at least 3% below the close at announcement.',
-      'Fed announces rate cut',
-      now + closeIn,
-      now + closeIn,
-    ]);
+    await veil.write.createMarket([marketInput(now, closeIn, 'BTC')], { account: account.account, value: BOND });
     return (await veil.read.marketCount()) - 1n;
+  }
+
+  /** wait for the measurement time, keeper proposes, wait out the dispute window, anyone finalizes */
+  async function resolveWith(veil: Awaited<ReturnType<typeof deploy>>, marketId: bigint, yes: boolean) {
+    await advance(700n);
+    await veil.write.proposeResult([marketId, yes, 'BTC=96500 (CoinGecko)']);
+    await advance(1900n);
+    await veil.write.finalizeResult([marketId], { account: carol.account });
   }
 
   async function advance(seconds: bigint) {
@@ -216,16 +233,113 @@ void describe('PhorvaVeil', async function () {
 
   // --------------------------------------------------------------- markets
 
-  void it('only approved creators can create markets', async function () {
+  void it('anyone can create a market with the exact bond; bad input is rejected', async function () {
     const veil = await deploy();
     const now = (await publicClient.getBlock()).timestamp;
+    const input = marketInput(now, 100n, 'BTC');
+    await assert.rejects(veil.write.createMarket([input], { account: alice.account }), /exact bond/);
     await assert.rejects(
-      veil.write.createMarket(['q', 'rule', 'src', now + 100n, now + 100n], { account: alice.account }),
-      /Not a market creator/,
+      veil.write.createMarket([{ ...input, resolveAfter: input.closeTime + 60n }], {
+        account: alice.account,
+        value: BOND,
+      }),
+      /Measure too soon/,
     );
-    await veil.write.setMarketCreator([alice.account.address, true]);
-    await veil.write.createMarket(['q', 'rule', 'src', now + 100n, now + 100n], { account: alice.account });
+    await assert.rejects(
+      veil.write.createMarket([{ ...input, targetPrice: 0n }], { account: alice.account, value: BOND }),
+      /Target price/,
+    );
+    await veil.write.createMarket([input], { account: alice.account, value: BOND });
     assert.equal(await veil.read.marketCount(), 1n);
+  });
+
+  void it('creator bond is refundable after resolution and withdrawable once', async function () {
+    const veil = await deploy();
+    await fund(veil, bob);
+    const id = await newMarket(veil, 1000n, alice);
+    await place(veil, id, bob, true, 10n * U);
+    await advance(1100n);
+    await closeAndFinalize(veil, id, 10n * U, 0n);
+    await assert.rejects(veil.write.releaseBond([id]), /Not settled/);
+    await resolveWith(veil, id, true);
+    await veil.write.releaseBond([id]);
+    await assert.rejects(veil.write.releaseBond([id]), /Already released/);
+    assert.equal(await veil.read.pendingWithdrawals([alice.account.address]), BOND);
+    const before = await publicClient.getBalance({ address: alice.account.address });
+    await veil.write.withdraw({ account: alice.account });
+    const after = await publicClient.getBalance({ address: alice.account.address });
+    assert.ok(after > before + BOND - 10n ** 16n); // minus gas
+    await assert.rejects(veil.write.withdraw({ account: alice.account }), /Nothing to withdraw/);
+  });
+
+  void it('owner can void a spam market and slash the bond', async function () {
+    const veil = await deploy();
+    const id = await newMarket(veil, 1000n, alice);
+    await assert.rejects(veil.write.voidMarket([id, true], { account: alice.account }), /Not owner/);
+    await veil.write.voidMarket([id, true]);
+    assert.equal((await veil.read.getMarket([id])).status, STATUS.Voided);
+    await veil.write.releaseBond([id]);
+    assert.equal(await veil.read.pendingWithdrawals([owner.account.address]), BOND);
+    assert.equal(await veil.read.pendingWithdrawals([alice.account.address]), 0n);
+  });
+
+  void it('dispute flow: owner overturns the keeper, disputer gets the bond back', async function () {
+    const veil = await deploy();
+    await fund(veil, alice, bob);
+    const id = await newMarket(veil);
+    await place(veil, id, alice, true, 300n * U);
+    await place(veil, id, bob, false, 100n * U);
+    await advance(1100n);
+    await closeAndFinalize(veil, id, 300n * U, 100n * U);
+    await advance(700n);
+    await assert.rejects(veil.write.proposeResult([id, true, 'x'], { account: alice.account }), /Not resolver/);
+    await veil.write.proposeResult([id, true, 'BTC=98000']);
+    await assert.rejects(veil.write.finalizeResult([id]), /Dispute window open/);
+    await assert.rejects(veil.write.dispute([id], { account: bob.account }), /exact bond/);
+    await veil.write.dispute([id], { account: bob.account, value: BOND });
+    assert.equal((await veil.read.getMarket([id])).status, STATUS.Disputed);
+    await assert.rejects(veil.write.arbitrate([id, false, false], { account: bob.account }), /Not owner/);
+    await veil.write.arbitrate([id, false, false]); // NO wins: dispute upheld
+    assert.equal((await veil.read.getMarket([id])).status, STATUS.Resolved);
+    assert.equal(await veil.read.pendingWithdrawals([bob.account.address]), BOND);
+    await veil.write.claim([id], { account: bob.account });
+    assert.equal(await balanceOf(veil, bob), 900n * U + 400n * U); // takes the whole 400 pool
+  });
+
+  void it('late dispute is rejected; rejected dispute forfeits the bond to the owner', async function () {
+    const veil = await deploy();
+    await fund(veil, alice);
+    const id = await newMarket(veil);
+    await place(veil, id, alice, true, 50n * U);
+    await advance(1100n);
+    await closeAndFinalize(veil, id, 50n * U, 0n);
+    await advance(700n);
+    await veil.write.proposeResult([id, true, 'BTC=98000']);
+    await veil.write.dispute([id], { account: bob.account, value: BOND });
+    await veil.write.arbitrate([id, true, false]); // proposal upheld
+    assert.equal(await veil.read.pendingWithdrawals([owner.account.address]), BOND);
+    const id2 = await newMarket(veil);
+    await advance(1100n);
+    await closeAndFinalize(veil, id2, 0n, 0n);
+    await advance(700n);
+    await veil.write.proposeResult([id2, true, 'x']);
+    await advance(1900n);
+    await assert.rejects(veil.write.dispute([id2], { account: bob.account, value: BOND }), /Window closed/);
+  });
+
+  void it('stale markets can be voided by anyone and everybody is refunded', async function () {
+    const veil = await deploy();
+    await fund(veil, alice);
+    const id = await newMarket(veil);
+    await place(veil, id, alice, true, 200n * U);
+    await advance(1100n);
+    await closeAndFinalize(veil, id, 200n * U, 0n);
+    await assert.rejects(veil.write.voidStale([id], { account: bob.account }), /Not stale yet/);
+    await advance(8n * 24n * 3600n);
+    await veil.write.voidStale([id], { account: bob.account });
+    assert.equal((await veil.read.getMarket([id])).status, STATUS.Voided);
+    await veil.write.claim([id], { account: alice.account });
+    assert.equal(await balanceOf(veil, alice), 1000n * U);
   });
 
   void it('full lifecycle: encrypted positions, public pool reveal, resolve, claim', async function () {
@@ -268,8 +382,7 @@ void describe('PhorvaVeil', async function () {
     assert.equal(m.yesPoolClear, 300n * U);
     assert.equal(m.noPoolClear, 100n * U);
 
-    await assert.rejects(veil.write.resolveMarket([id, true], { account: alice.account }), /Not resolver/);
-    await veil.write.resolveMarket([id, true]); // YES wins
+    await resolveWith(veil, id, true); // YES wins
     m = await veil.read.getMarket([id]);
     assert.equal(m.status, STATUS.Resolved);
     assert.equal(m.payoutRatioBps, 13333n); // (300+100)/300 in bps
@@ -310,7 +423,7 @@ void describe('PhorvaVeil', async function () {
     await place(veil, id, alice, true, 200n * U); // only YES stakes
     await advance(1100n);
     await closeAndFinalize(veil, id, 200n * U, 0n);
-    await veil.write.resolveMarket([id, false]); // NO wins but NO pool is empty
+    await resolveWith(veil, id, false); // NO wins but NO pool is empty
     assert.equal((await veil.read.getMarket([id])).status, STATUS.Voided);
     await veil.write.claim([id], { account: alice.account });
     assert.equal(await balanceOf(veil, alice), 1000n * U);
@@ -324,7 +437,7 @@ void describe('PhorvaVeil', async function () {
     await assert.rejects(veil.write.forecast([id, true], { account: alice.account }), /Already forecast/);
     await advance(1100n);
     await closeAndFinalize(veil, id, 0n, 0n);
-    await veil.write.voidMarket([id]); // void: reputation must NOT be awarded
+    await veil.write.voidMarket([id, false]); // void: reputation must NOT be awarded
     await assert.rejects(veil.write.settleForecast([id], { account: alice.account }), /Not resolved/);
   });
 
@@ -337,7 +450,7 @@ void describe('PhorvaVeil', async function () {
     await place(veil, id, carol, true, 10n * U); // pools need a winner side to resolve
     await advance(1100n);
     await closeAndFinalize(veil, id, 10n * U, 0n);
-    await veil.write.resolveMarket([id, true]);
+    await resolveWith(veil, id, true);
     await veil.write.settleForecast([id], { account: alice.account });
     await veil.write.settleForecast([id], { account: bob.account });
     assert.equal(await veil.read.reputationCorrect([alice.account.address]), 1);

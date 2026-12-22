@@ -1,54 +1,72 @@
 import { state, esc, read, pub, tx, write, friendly, notify } from '../core.js';
 import { head, needsWallet } from './util.js';
 
+// Horizon = when the price is measured. Trading closes earlier (a quarter of the horizon, at least 5 minutes),
+// so nobody can trade after the answer is mostly visible.
 const WINDOWS = [
-  [300, '5 minutes (for demos)'],
-  [3600, '1 hour'],
+  [1800, '30 minutes (for demos)'],
+  [21600, '6 hours'],
   [86400, '24 hours'],
 ];
 const span = (s) => (s < 3600 ? `${s / 60} minutes` : `${s / 3600} hour${s === 3600 ? '' : 's'}`);
+const ASSETS = { BTC: ['Bitcoin', 'bitcoin'], ETH: ['Ethereum', 'ethereum'], BNB: ['BNB', 'binancecoin'] };
 
-// Rule-based drafting: every market gets a measurable question and an exact resolution rule.
+// Rule-based drafting (no AI model in the browser): each draft is a price market the keeper can settle automatically.
+// kind 'fall': YES if the price ends below baseline*(1-pct). kind 'rise': YES if it ends at or above baseline*(1+pct).
 const PLAYBOOKS = [
   {
     test: /\b(fed|fomc|rate cut|rate hike|interest rate|inflation|cpi|central bank)\b/i,
-    make: (w) => [
-      { q: `Will Bitcoin fall at least 3% within ${span(w)} of this news?`, r: `YES if the BTC/USD price on CoinGecko ${span(w)} after this market opens is at least 3% below its price when the market opened. Otherwise NO.` },
-      { q: `Will gold rise at least 1% within ${span(w)} of this news?`, r: `YES if the XAU/USD spot price on TradingView ${span(w)} after this market opens is at least 1% above its price when the market opened. Otherwise NO.` },
-      { q: `Will Ethereum outperform Bitcoin within ${span(w)} of this news?`, r: `YES if the ETH/BTC price on CoinGecko ${span(w)} after this market opens is higher than when the market opened. Otherwise NO.` },
-    ],
+    drafts: [['BTC', 'fall', 3], ['ETH', 'fall', 4], ['BTC', 'rise', 2]],
   },
   {
     test: /\b(etf|sec|approval|approves|regulat|ban|lawsuit|court)\b/i,
-    make: (w) => [
-      { q: `Will Bitcoin rise at least 2% within ${span(w)} of this news?`, r: `YES if the BTC/USD price on CoinGecko ${span(w)} after this market opens is at least 2% above its price when the market opened. Otherwise NO.` },
-      { q: `Will BNB rise at least 2% within ${span(w)} of this news?`, r: `YES if the BNB/USD price on CoinGecko ${span(w)} after this market opens is at least 2% above its price when the market opened. Otherwise NO.` },
-      { q: `Will total crypto market cap rise within ${span(w)} of this news?`, r: `YES if the total crypto market cap on CoinGecko ${span(w)} after this market opens is higher than when the market opened. Otherwise NO.` },
-    ],
+    drafts: [['BTC', 'rise', 2], ['BNB', 'rise', 2], ['ETH', 'rise', 3]],
   },
   {
     test: /\b(hack|exploit|breach|stolen|drained|outage)\b/i,
-    make: (w) => [
-      { q: `Will the affected token fall at least 10% within ${span(w)} of this news?`, r: `YES if the token's USD price on CoinGecko ${span(w)} after this market opens is at least 10% below its price when the market opened. Otherwise NO.` },
-      { q: `Will Bitcoin stay within 2% of its current price over ${span(w)}?`, r: `YES if the BTC/USD price on CoinGecko ${span(w)} after this market opens is within 2% above or below its price when the market opened. Otherwise NO.` },
-    ],
+    drafts: [['BNB', 'fall', 3], ['ETH', 'fall', 3], ['BTC', 'fall', 2]],
   },
 ];
-const FALLBACK = (w) => [
-  { q: `Will Bitcoin move up within ${span(w)} of this news?`, r: `YES if the BTC/USD price on CoinGecko ${span(w)} after this market opens is higher than when the market opened. Otherwise NO.` },
-  { q: `Will Ethereum move up within ${span(w)} of this news?`, r: `YES if the ETH/USD price on CoinGecko ${span(w)} after this market opens is higher than when the market opened. Otherwise NO.` },
-];
+const FALLBACK = [['BTC', 'rise', 1], ['ETH', 'rise', 1]];
+
+async function livePrices() {
+  const ids = Object.values(ASSETS).map((a) => a[1]).join(',');
+  const res = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`);
+  if (!res.ok) throw new Error('Could not load live prices. Try again in a minute.');
+  const d = await res.json();
+  return Object.fromEntries(Object.entries(ASSETS).map(([sym, [, id]]) => [sym, d[id]?.usd]));
+}
+const usd = (n) => `$${n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 4 : 2 })}`;
+
+function makeDraft([sym, kind, pct], baseline, w) {
+  const name = ASSETS[sym][0];
+  const factor = kind === 'fall' ? 1 - pct / 100 : 1 + pct / 100;
+  const target = baseline * factor;
+  const q =
+    kind === 'fall'
+      ? `Will ${name} fall at least ${pct}% within ${span(w)}?`
+      : `Will ${name} rise at least ${pct}% within ${span(w)}?`;
+  const r =
+    `${name} was ${usd(baseline)} (CoinGecko) when this market was created. YES if the ${sym}/USD price ${span(w)} later is ` +
+    `${kind === 'fall' ? 'below' : 'at or above'} ${usd(target)}. Otherwise NO. The keeper reads the price from CoinGecko, ` +
+    `cross-checks Coinbase, and posts it as evidence. Anyone can dispute within the dispute window.`;
+  return { q, r, sym, baseline, target, yesIfBelow: kind === 'fall' };
+}
 
 export async function mount(root) {
+  let bond = 20000000000000000n;
+  try { bond = await read('BOND'); } catch { /* default */ }
+  const bondText = `${Number(bond) / 1e18} tBNB`;
+
   root.innerHTML = `
-    ${head('News', 'Paste a headline. Get markets people can forecast or bet on, each with a rule that can be checked.')}
+    ${head('News', 'Paste a headline. Get price markets with a rule a program can check. Anyone can publish one.')}
     <div class="stack">
       <section class="sheet">
         <h2>Headline</h2>
-        <p class="lede">These drafts come from simple rules in your browser, not from an AI model yet. Read each rule before you publish it, because the resolver settles the market by that exact text.</p>
+        <p class="lede">Drafts come from simple rules in your browser, not an AI model, and use today's live price as the starting point. Publishing locks a ${esc(bondText)} bond that you get back once the market settles. Spam or unresolvable markets can lose it.</p>
         <label for="headline">Headline or news link</label>
         <textarea id="headline" placeholder="Federal Reserve cuts interest rates by 25 basis points"></textarea>
-        <label for="window">Market closes after</label>
+        <label for="window">Price is measured after</label>
         <select id="window">${WINDOWS.map(([s, l], i) => `<option value="${s}" ${i === 0 ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <div class="row" style="margin-top:14px"><button class="btn primary" id="draft">Draft markets</button></div>
         <div id="err"></div>
@@ -61,26 +79,35 @@ export async function mount(root) {
       ${needsWallet()}
     </div>`;
 
-  root.querySelector('#draft').addEventListener('click', () => {
+  root.querySelector('#draft').addEventListener('click', async () => {
     const headline = root.querySelector('#headline').value.trim();
+    const err = root.querySelector('#err');
     if (headline.length < 8) {
-      root.querySelector('#err').innerHTML = '<p class="err-text">Paste a full headline so the drafts make sense.</p>';
+      err.innerHTML = '<p class="err-text">Paste a full headline so the drafts make sense.</p>';
       return;
     }
-    root.querySelector('#err').innerHTML = '';
+    err.innerHTML = '';
+    let prices;
+    try {
+      prices = await livePrices();
+    } catch (e) {
+      err.innerHTML = `<p class="err-text">${esc(friendly(e))}</p>`;
+      return;
+    }
     const w = Number(root.querySelector('#window').value);
-    const items = (PLAYBOOKS.find((p) => p.test.test(headline))?.make ?? FALLBACK)(w);
-    const card = root.querySelector('#draftCard');
-    card.hidden = false;
-    root.querySelector('#who').textContent = state.isCreator
-      ? 'You are an approved market creator, so you can publish these.'
-      : 'Only approved market creators can publish. You can read the drafts, and the owner can approve your address on the Profile page.';
+    const items = (PLAYBOOKS.find((p) => p.test.test(headline))?.drafts ?? FALLBACK)
+      .filter(([sym]) => prices[sym])
+      .map((d) => makeDraft(d, prices[d[0]], w));
+    root.querySelector('#draftCard').hidden = false;
+    root.querySelector('#who').textContent = state.account
+      ? `Publishing needs ${bondText} (refundable) plus a little gas.`
+      : 'Connect your wallet to publish. You can read the drafts first.';
     root.querySelector('#drafts').innerHTML = items
       .map(
         (m, i) => `<div class="draft">
           <h3>${esc(m.q)}</h3>
           <p class="rule">${esc(m.r)}</p>
-          <div class="row"><button class="btn small" data-i="${i}" ${state.isCreator ? '' : 'disabled'}>Publish on-chain</button></div>
+          <div class="row"><button class="btn small" data-i="${i}" ${state.account ? '' : 'disabled'}>Publish on-chain</button></div>
         </div>`,
       )
       .join('');
@@ -89,8 +116,20 @@ export async function mount(root) {
         const m = items[+btn.dataset.i];
         const hash = await tx('Publish market', async () => {
           const block = await pub.getBlock();
-          const closeTime = block.timestamp + BigInt(w);
-          return write('createMarket', [m.q, m.r, headline.slice(0, 160), closeTime, closeTime]);
+          const now = block.timestamp;
+          const closeAfter = BigInt(Math.max(300, Math.floor(w / 4)));
+          const input = {
+            question: m.q,
+            resolutionRule: m.r,
+            newsSource: headline.slice(0, 160),
+            asset: m.sym,
+            baselinePrice: BigInt(Math.round(m.baseline * 1e8)),
+            targetPrice: BigInt(Math.round(m.target * 1e8)),
+            yesIfBelow: m.yesIfBelow,
+            closeTime: now + closeAfter,
+            resolveAfter: now + BigInt(w),
+          };
+          return write('createMarket', [input], bond);
         });
         if (hash) {
           btn.disabled = true;
@@ -101,5 +140,4 @@ export async function mount(root) {
     );
   });
   void read;
-  void friendly;
 }

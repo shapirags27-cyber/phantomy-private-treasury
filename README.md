@@ -75,3 +75,8 @@ Then, from Termux (keys are read hidden and never saved):
 
 ## License
 BSD-3-Clause-Clear (see `LICENSE`). Contract source headers use MIT.
+
+
+## Production beta (public testnet)
+
+Open market creation with a refundable bond, trading that closes before the price is measured, an automated keeper (`keeper/keeper.mjs`, scheduled by `.github/workflows/keeper.yml`) that settles price markets from live data with evidence, a dispute window with owner arbitration, and a 7-day stale-market refund. See `docs/threat-model.md` for exactly what is trusted.

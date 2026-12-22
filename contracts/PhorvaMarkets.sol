@@ -5,28 +5,57 @@ import {FHE, euint64, ebool, externalEuint64, externalEbool} from "@fhevm/solidi
 import {PhorvaLedger} from "./PhorvaLedger.sol";
 
 /// @title PhorvaMarkets
-/// @notice News-impact prediction markets with CONFIDENTIAL positions (testnet demo, tUSD has no value).
+/// @notice News-impact prediction markets with CONFIDENTIAL positions (public testnet beta, tUSD has no value).
 /// @dev Two participation modes:
 ///      1. Free forecasting: public YES/NO forecast, no stake, earns on-chain reputation.
 ///      2. Confidential positions: the SIDE and the AMOUNT of every position are encrypted.
-///         Pools stay encrypted until the market closes; then anyone can trigger public decryption of the two
-///         pool totals, submit the KMS-signed result, and the resolver posts the outcome.
+///         Pools stay encrypted until trading closes; then anyone can trigger public decryption of the two
+///         pool totals and submit the KMS-signed result.
 ///
-///      Trust assumptions (be explicit in the demo): market creators and the resolver are trusted accounts set
-///      by the owner. There is no decentralized oracle in this version.
+///      Production-beta rules:
+///      - Anyone can create a market by locking a refundable tBNB bond (BOND). The bond is returned when the market
+///        resolves or is voided through no fault of the creator. The owner can slash it for spam / unresolvable markets.
+///      - Trading closes at `closeTime`; the measurement happens at `resolveAfter` (strictly later, by MIN_GAP), so
+///        nobody trades after the answer is visible.
+///      - Markets with an `asset` are machine-resolvable: YES iff the asset price at `resolveAfter` is >= `targetPrice`
+///        (or < `targetPrice` when `yesIfBelow`).
+///        An automated keeper (the `resolver` account) proposes the result with its evidence; anyone can dispute during
+///        the dispute window (by posting a bond); the owner arbitrates disputes.
+///      - If nobody resolves within STALE_AFTER of `resolveAfter`, anyone can void the market and everyone is refunded.
+///
+///      Trust assumptions (state them in the demo): the resolver/keeper proposes outcomes from public data; the owner
+///      arbitrates disputes. There is no decentralized oracle. Unaudited. tUSD is a testnet unit with no value.
 abstract contract PhorvaMarkets is PhorvaLedger {
     enum Status {
         Open, // accepting forecasts and positions
         Closed, // trading ended, pool decryption requested
-        Finalized, // pool totals revealed, waiting for the resolver
-        Resolved, // outcome posted, claims open
-        Voided // nobody on the winning side or resolver voided: refunds
+        Finalized, // pool totals revealed, waiting for a proposed result
+        Proposed, // result proposed, dispute window running
+        Disputed, // someone disputed, waiting for the owner
+        Resolved, // outcome final, claims open
+        Voided // refunds
+    }
+
+    struct NewMarket {
+        string question;
+        string resolutionRule; // human-readable exact rule + data source
+        string newsSource; // headline or URL that triggered the market
+        string asset; // price-feed symbol, e.g. "BTC"; empty = text-only market (resolved by resolver + owner)
+        uint64 baselinePrice; // asset price (1e8 scale) when created, for transparency
+        uint64 targetPrice; // threshold price (1e8 scale)
+        bool yesIfBelow; // false: YES iff price >= target at resolveAfter; true: YES iff price < target
+        uint64 closeTime; // trading ends
+        uint64 resolveAfter; // measurement time
     }
 
     struct Market {
         string question;
-        string resolutionRule; // exact, measurable rule + data source, e.g. "BTC/USD close on CoinGecko ..."
-        string newsSource; // headline or URL that triggered the market
+        string resolutionRule;
+        string newsSource;
+        string asset;
+        uint64 baselinePrice;
+        uint64 targetPrice;
+        bool yesIfBelow;
         address creator;
         uint64 closeTime;
         uint64 resolveAfter;
@@ -37,15 +66,29 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         uint64 payoutRatioBps; // winnings multiplier in basis points (10_000 = 1x)
         uint32 forecastYes;
         uint32 forecastNo;
+        bool proposedYes;
+        uint64 proposedAt;
+        address disputer;
+        bool bondSlashed;
+        bool bondReleased;
     }
 
     /// @dev Max payout multiplier (1000x). With the per-user stake cap this keeps stake * ratio below 2^64.
     uint64 internal constant MAX_RATIO_BPS = 10_000_000;
     uint64 internal constant BPS = 10_000;
 
+    uint256 public constant BOND = 0.02 ether; // tBNB, refundable creator bond and dispute bond
+    uint64 public constant MIN_GAP = 10 minutes; // minimum time between trading close and measurement
+    uint64 public constant STALE_AFTER = 7 days; // unresolved this long after measurement => anyone can void
+    uint256 public constant MAX_QUESTION = 280;
+    uint256 public constant MAX_TEXT = 700;
+
     address public owner;
     address public resolver;
-    mapping(address => bool) public isMarketCreator;
+    uint64 public disputeWindow = 30 minutes;
+
+    /// @notice Pull-payment balances (bond refunds, forfeited bonds) in tBNB.
+    mapping(address => uint256) public pendingWithdrawals;
 
     uint256 public marketCount;
     mapping(uint256 => Market) private _markets;
@@ -65,6 +108,10 @@ abstract contract PhorvaMarkets is PhorvaLedger {
     mapping(address => uint32) public reputationTotal;
 
     event MarketCreated(uint256 indexed marketId, address indexed creator, string question, uint64 closeTime);
+    event ResultProposed(uint256 indexed marketId, bool yesWon, string evidence);
+    event ResultDisputed(uint256 indexed marketId, address indexed disputer);
+    event BondSlashed(uint256 indexed marketId);
+    event Withdrawn(address indexed account, uint256 amount);
     event Forecast(uint256 indexed marketId, address indexed user, bool yes);
     event PositionPlaced(uint256 indexed marketId, address indexed user); // side + amount are NOT in the event
     event MarketClosed(uint256 indexed marketId);
@@ -81,48 +128,54 @@ abstract contract PhorvaMarkets is PhorvaLedger {
     constructor() {
         owner = msg.sender;
         resolver = msg.sender;
-        isMarketCreator[msg.sender] = true;
     }
 
     // ---------------------------------------------------------------------
     // Admin
     // ---------------------------------------------------------------------
 
+    /// @notice Set the keeper account that proposes results. It should hold gas money only, never user funds.
     function setResolver(address newResolver) external onlyOwner {
         require(newResolver != address(0), "Zero address");
         resolver = newResolver;
     }
 
-    function setMarketCreator(address account, bool allowed) external onlyOwner {
-        isMarketCreator[account] = allowed;
+    function setDisputeWindow(uint64 seconds_) external onlyOwner {
+        require(seconds_ >= 5 minutes && seconds_ <= 2 days, "Bad window");
+        disputeWindow = seconds_;
+    }
+
+    function transferOwnership(address newOwner) external onlyOwner {
+        require(newOwner != address(0), "Zero address");
+        owner = newOwner;
     }
 
     // ---------------------------------------------------------------------
     // Market lifecycle
     // ---------------------------------------------------------------------
 
-    /// @notice Create a market. Intended to be called by an approved creator (a user, or an account that
-    ///         relays AI-proposed markets the user has approved).
-    function createMarket(
-        string calldata question,
-        string calldata resolutionRule,
-        string calldata newsSource,
-        uint64 closeTime,
-        uint64 resolveAfter
-    ) external returns (uint256 marketId) {
-        require(isMarketCreator[msg.sender], "Not a market creator");
-        require(bytes(question).length > 0 && bytes(resolutionRule).length > 0, "Empty text");
-        require(closeTime > block.timestamp, "Close in the past");
-        require(resolveAfter >= closeTime, "Resolve before close");
+    /// @notice Create a market. Open to everyone; locks a refundable BOND (tBNB).
+    function createMarket(NewMarket calldata p) external payable returns (uint256 marketId) {
+        require(msg.value == BOND, "Send the exact bond");
+        require(bytes(p.question).length > 0 && bytes(p.question).length <= MAX_QUESTION, "Bad question");
+        require(bytes(p.resolutionRule).length > 0 && bytes(p.resolutionRule).length <= MAX_TEXT, "Bad rule");
+        require(bytes(p.newsSource).length <= MAX_TEXT && bytes(p.asset).length <= 16, "Text too long");
+        require(p.closeTime > block.timestamp, "Close in the past");
+        require(p.resolveAfter >= p.closeTime + MIN_GAP, "Measure too soon after close");
+        if (bytes(p.asset).length > 0) require(p.targetPrice > 0, "Target price required");
 
         marketId = marketCount++;
         Market storage m = _markets[marketId];
-        m.question = question;
-        m.resolutionRule = resolutionRule;
-        m.newsSource = newsSource;
+        m.question = p.question;
+        m.resolutionRule = p.resolutionRule;
+        m.newsSource = p.newsSource;
+        m.asset = p.asset;
+        m.baselinePrice = p.baselinePrice;
+        m.targetPrice = p.targetPrice;
+        m.yesIfBelow = p.yesIfBelow;
         m.creator = msg.sender;
-        m.closeTime = closeTime;
-        m.resolveAfter = resolveAfter;
+        m.closeTime = p.closeTime;
+        m.resolveAfter = p.resolveAfter;
         m.status = Status.Open;
 
         euint64 zero = FHE.asEuint64(0);
@@ -130,7 +183,7 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         _noPool[marketId] = zero;
         FHE.allowThis(zero);
 
-        emit MarketCreated(marketId, msg.sender, question, closeTime);
+        emit MarketCreated(marketId, msg.sender, p.question, p.closeTime);
     }
 
     function getMarket(uint256 marketId) external view returns (Market memory) {
@@ -234,38 +287,110 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         emit MarketFinalized(marketId, yesPoolClear, noPoolClear);
     }
 
-    /// @notice Step 3 (resolver only): post the outcome, per the market's published resolution rule.
-    function resolveMarket(uint256 marketId, bool yesWon) external {
+    /// @notice Step 3 (resolver/keeper only): propose the outcome after the measurement time, with public evidence.
+    function proposeResult(uint256 marketId, bool yesWon, string calldata evidence) external {
         require(msg.sender == resolver, "Not resolver");
         Market storage m = _markets[marketId];
         require(m.status == Status.Finalized, "Not finalized");
         require(block.timestamp >= m.resolveAfter, "Too early");
-
-        uint64 winPool = yesWon ? m.yesPoolClear : m.noPoolClear;
-        if (winPool == 0) {
-            // Nobody backed the winning side: refund everyone instead of stranding the pool.
-            m.status = Status.Voided;
-            emit MarketVoided(marketId);
-            return;
-        }
-
-        uint256 totalPool = uint256(m.yesPoolClear) + uint256(m.noPoolClear);
-        uint256 ratio = (totalPool * BPS) / winPool;
-        if (ratio > MAX_RATIO_BPS) ratio = MAX_RATIO_BPS;
-
-        m.yesWon = yesWon;
-        m.payoutRatioBps = uint64(ratio);
-        m.status = Status.Resolved;
-        emit MarketResolved(marketId, yesWon, uint64(ratio));
+        require(bytes(evidence).length <= MAX_TEXT, "Evidence too long");
+        m.proposedYes = yesWon;
+        m.proposedAt = uint64(block.timestamp);
+        m.status = Status.Proposed;
+        emit ResultProposed(marketId, yesWon, evidence);
     }
 
-    /// @notice Resolver can void a market that cannot be resolved fairly (ambiguous data, cancelled event). Refunds follow.
-    function voidMarket(uint256 marketId) external {
-        require(msg.sender == resolver, "Not resolver");
+    /// @notice Anyone can dispute a proposed result during the dispute window by locking a bond (tBNB).
+    function dispute(uint256 marketId) external payable {
+        require(msg.value == BOND, "Send the exact bond");
         Market storage m = _markets[marketId];
-        require(m.status == Status.Finalized, "Not finalized");
+        require(m.status == Status.Proposed, "Not proposed");
+        require(block.timestamp < m.proposedAt + disputeWindow, "Window closed");
+        m.disputer = msg.sender;
+        m.status = Status.Disputed;
+        emit ResultDisputed(marketId, msg.sender);
+    }
+
+    /// @notice Step 4 (anyone): accept an undisputed result once the dispute window has passed.
+    function finalizeResult(uint256 marketId) external {
+        Market storage m = _markets[marketId];
+        require(m.status == Status.Proposed, "Not proposed");
+        require(block.timestamp >= m.proposedAt + disputeWindow, "Dispute window open");
+        _settle(marketId, m, m.proposedYes);
+    }
+
+    /// @notice Owner decides a disputed market. The disputer's bond is returned if the outcome differs from the
+    ///         proposal (or the market is voided); otherwise it is forfeited to the owner.
+    function arbitrate(uint256 marketId, bool yesWon, bool voidIt) external onlyOwner {
+        Market storage m = _markets[marketId];
+        require(m.status == Status.Disputed, "Not disputed");
+        bool disputerRight = voidIt || yesWon != m.proposedYes;
+        pendingWithdrawals[disputerRight ? m.disputer : owner] += BOND;
+        if (voidIt) {
+            m.status = Status.Voided;
+            emit MarketVoided(marketId);
+        } else {
+            _settle(marketId, m, yesWon);
+        }
+    }
+
+    /// @notice Owner can void a market that cannot be resolved fairly, optionally slashing the creator's bond
+    ///         (spam, ambiguous or abusive market). Refunds follow.
+    function voidMarket(uint256 marketId, bool slashBond) external onlyOwner {
+        Market storage m = _markets[marketId];
+        require(
+            m.status == Status.Open ||
+                m.status == Status.Closed ||
+                m.status == Status.Finalized ||
+                m.status == Status.Proposed,
+            "Cannot void"
+        );
+        require(m.status != Status.Open || slashBond, "Open markets: slash only");
+        m.status = Status.Voided;
+        if (slashBond) {
+            m.bondSlashed = true;
+            emit BondSlashed(marketId);
+        }
+        emit MarketVoided(marketId);
+    }
+
+    /// @notice Safety net: if no result was settled STALE_AFTER past the measurement time, anyone can void the
+    ///         market so nobody's stake is stuck. Everyone is refunded and the creator gets the bond back.
+    function voidStale(uint256 marketId) external {
+        Market storage m = _markets[marketId];
+        require(marketId < marketCount, "No such market");
+        require(
+            m.status == Status.Open ||
+                m.status == Status.Closed ||
+                m.status == Status.Finalized ||
+                m.status == Status.Proposed ||
+                m.status == Status.Disputed,
+            "Not pending"
+        );
+        require(block.timestamp >= m.resolveAfter + STALE_AFTER, "Not stale yet");
+        if (m.status == Status.Disputed) pendingWithdrawals[m.disputer] += BOND; // disputer was not at fault
         m.status = Status.Voided;
         emit MarketVoided(marketId);
+    }
+
+    /// @notice Creator's bond goes back once the market is resolved or voided (unless slashed).
+    function releaseBond(uint256 marketId) external {
+        Market storage m = _markets[marketId];
+        require(marketId < marketCount, "No such market");
+        require(m.status == Status.Resolved || m.status == Status.Voided, "Not settled");
+        require(!m.bondReleased, "Already released");
+        m.bondReleased = true;
+        pendingWithdrawals[m.bondSlashed ? owner : m.creator] += BOND;
+    }
+
+    /// @notice Pull any tBNB owed to you (bond refunds, forfeited bonds).
+    function withdraw() external {
+        uint256 amount = pendingWithdrawals[msg.sender];
+        require(amount > 0, "Nothing to withdraw");
+        pendingWithdrawals[msg.sender] = 0;
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok, "Transfer failed");
+        emit Withdrawn(msg.sender, amount);
     }
 
     /// @notice Claim winnings (or a refund if voided) into your confidential balance. The payout stays encrypted.
@@ -315,6 +440,23 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         _noPool[marketId] = newNoPool;
         FHE.allowThis(newYesPool);
         FHE.allowThis(newNoPool);
+    }
+
+    function _settle(uint256 marketId, Market storage m, bool yesWon) private {
+        uint64 winPool = yesWon ? m.yesPoolClear : m.noPoolClear;
+        if (winPool == 0) {
+            // Nobody backed the winning side: refund everyone instead of stranding the pool.
+            m.status = Status.Voided;
+            emit MarketVoided(marketId);
+            return;
+        }
+        uint256 totalPool = uint256(m.yesPoolClear) + uint256(m.noPoolClear);
+        uint256 ratio = (totalPool * BPS) / winPool;
+        if (ratio > MAX_RATIO_BPS) ratio = MAX_RATIO_BPS;
+        m.yesWon = yesWon;
+        m.payoutRatioBps = uint64(ratio);
+        m.status = Status.Resolved;
+        emit MarketResolved(marketId, yesWon, uint64(ratio));
     }
 
     function _requireOpen(uint256 marketId) internal view returns (Market storage m) {

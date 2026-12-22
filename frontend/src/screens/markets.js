@@ -2,6 +2,12 @@ import { state, esc, read, pub, tx, write, encryptPosition, decryptHandles, fmt,
 import { head, refresh, needsWallet } from './util.js';
 
 export async function loadMarkets() {
+  try {
+    const [b, w] = await Promise.all([read('BOND'), read('disputeWindow')]);
+    state.bond = b;
+    state.bondText = `${Number(b) / 1e18} tBNB`;
+    state.disputeWindow = Number(w);
+  } catch { /* defaults */ }
   const count = Number(await read('marketCount'));
   const ids = Array.from({ length: count }, (_, i) => BigInt(i)).reverse();
   return Promise.all(
@@ -26,7 +32,9 @@ const pct = (a, b) => (a + b === 0 ? 50 : Math.round((a / (a + b)) * 100));
 function card({ id, m, mine }) {
   const status = STATUS[Number(m.status)];
   const closed = Number(m.closeTime) <= Math.floor(Date.now() / 1000);
-  const isResolver = same(state.account, state.resolver);
+  const isOwner = same(state.account, state.owner);
+  const now = Math.floor(Date.now() / 1000);
+  const winEnd = Number(m.proposedAt) + (state.disputeWindow || 1800);
   const f = (m.forecastYes ?? 0) + (m.forecastNo ?? 0);
   const yes = Number(m.forecastYes);
   const no = Number(m.forecastNo);
@@ -52,15 +60,23 @@ function card({ id, m, mine }) {
   } else if (status === 'Closed') {
     actions = `<button class="btn small primary" data-act="finalize">Reveal pool totals</button><span class="hint" style="margin:0">Decrypts only the two totals, never anyone's position. Anyone can do this.</span>`;
   } else if (status === 'Finalized') {
-    actions = isResolver
-      ? `<button class="btn small primary" data-act="res-yes">Resolve YES</button><button class="btn small primary" data-act="res-no">Resolve NO</button><button class="btn small danger" data-act="void">Void and refund</button>`
-      : `<span class="hint" style="margin:0">Waiting for the resolver to post the result.</span>`;
+    actions = `<span class="hint" style="margin:0">Waiting for the keeper to post the result after ${esc(when(m.resolveAfter))}, using live prices.</span>
+      ${Number(m.resolveAfter) + 7 * 86400 <= now ? '<button class="btn small danger" data-act="stale">Void stale market and refund</button>' : ''}
+      ${isOwner ? '<button class="btn small danger" data-act="void">Void and refund</button>' : ''}`;
+  } else if (status === 'Proposed') {
+    actions = `<span class="hint" style="margin:0">Proposed: <b>${m.proposedYes ? 'YES' : 'NO'}</b>. ${now >= winEnd ? 'Dispute window is over.' : `Anyone can dispute until ${esc(when(winEnd))} by locking ${esc(state.bondText)}.`}</span>
+      ${now < winEnd ? '<button class="btn small danger" data-act="dispute">Dispute this result</button>' : '<button class="btn small primary" data-act="accept">Make result final</button>'}`;
+  } else if (status === 'Disputed') {
+    actions = isOwner
+      ? `<button class="btn small primary" data-act="arb-yes">Decide YES</button><button class="btn small primary" data-act="arb-no">Decide NO</button><button class="btn small danger" data-act="arb-void">Void and refund</button>`
+      : `<span class="hint" style="margin:0">Disputed. The owner is deciding. If nothing is decided within 7 days of measurement, anyone can void it and everyone is refunded.</span>`;
   } else {
     actions = `<button class="btn small primary" data-act="claim" ${mine.claimed ? 'disabled' : ''}>${mine.claimed ? 'Claimed' : 'Claim'}</button>
-      ${status === 'Resolved' && mine.forecast ? `<button class="btn small" data-act="settle" ${mine.settled ? 'disabled' : ''}>${mine.settled ? 'Forecast scored' : 'Score my forecast'}</button>` : ''}`;
+      ${status === 'Resolved' && mine.forecast ? `<button class="btn small" data-act="settle" ${mine.settled ? 'disabled' : ''}>${mine.settled ? 'Forecast scored' : 'Score my forecast'}</button>` : ''}
+      ${!m.bondReleased ? '<button class="btn small" data-act="bond">Release creator bond</button>' : ''}`;
   }
 
-  const pools = ['Finalized', 'Resolved', 'Voided'].includes(status)
+  const pools = ['Finalized', 'Proposed', 'Disputed', 'Resolved', 'Voided'].includes(status)
     ? `<div class="kv"><span class="k">Pool totals (public after close)</span><span>YES ${esc(fmt(m.yesPoolClear))} · NO ${esc(fmt(m.noPoolClear))} tUSD</span></div>`
     : '';
   const outcome = status === 'Resolved' ? `<span class="tag hidden">Resolved ${m.yesWon ? 'YES' : 'NO'}</span>` : '';
@@ -72,11 +88,13 @@ function card({ id, m, mine }) {
     </header>
     <div class="facts">
       <span>#${id}</span>
-      <span>${closed ? 'Closed' : 'Closes'} ${esc(when(m.closeTime))}</span>
+      <span>${closed ? 'Trading closed' : 'Trading closes'} ${esc(when(m.closeTime))}</span>
+      <span>Measured ${esc(when(m.resolveAfter))}</span>
       <span>Created by ${esc(m.creator.slice(0, 6))}…${esc(m.creator.slice(-4))}</span>
     </div>
     <details><summary>How this market resolves</summary>
       <p style="margin-top:8px">${esc(m.resolutionRule)}</p>
+      ${m.asset ? `<p class="hint">Settled automatically: ${esc(m.asset)}/USD ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))} at ${esc(when(m.resolveAfter))}.</p>` : '<p class="hint">Text-only market: settled by hand, with refunds if nobody settles within 7 days.</p>'}
       ${m.newsSource ? `<p class="hint">Triggered by: ${esc(m.newsSource)}</p>` : ''}
     </details>
     <div>
@@ -100,7 +118,7 @@ export async function mount(root, alive) {
   if (!alive()) return;
   list.innerHTML = items.length
     ? items.map(card).join('')
-    : '<section class="sheet"><h2>No markets yet</h2><p class="lede">Markets start from news. Paste a headline on the News page, or ask the owner to publish one.</p><div class="row" style="margin-top:14px"><a class="btn primary" style="text-decoration:none" href="#/news">Go to News</a></div></section>';
+    : '<section class="sheet"><h2>No markets yet</h2><p class="lede">Markets start from news. Paste a headline on the News page and publish one. Anyone can.</p><div class="row" style="margin-top:14px"><a class="btn primary" style="text-decoration:none" href="#/news">Go to News</a></div></section>';
 
   const byId = new Map(items.map((i) => [String(i.id), i]));
   const done = (hash) => hash && refresh();
@@ -152,12 +170,22 @@ export async function mount(root, alive) {
             return write('finalizeMarket', [id, pick(yh), pick(nh), r.decryptionProof]);
           }),
         );
-      case 'res-yes':
-        return done(await tx('Resolve YES', () => write('resolveMarket', [id, true])));
-      case 'res-no':
-        return done(await tx('Resolve NO', () => write('resolveMarket', [id, false])));
       case 'void':
-        return done(await tx('Void market', () => write('voidMarket', [id])));
+        return done(await tx('Void market', () => write('voidMarket', [id, false])));
+      case 'stale':
+        return done(await tx('Void stale market', () => write('voidStale', [id])));
+      case 'dispute':
+        return done(await tx('Dispute result', () => write('dispute', [id], state.bond)));
+      case 'accept':
+        return done(await tx('Make result final', () => write('finalizeResult', [id])));
+      case 'arb-yes':
+        return done(await tx('Decide YES', () => write('arbitrate', [id, true, false])));
+      case 'arb-no':
+        return done(await tx('Decide NO', () => write('arbitrate', [id, false, false])));
+      case 'arb-void':
+        return done(await tx('Void market', () => write('arbitrate', [id, false, true])));
+      case 'bond':
+        return done(await tx('Release bond', () => write('releaseBond', [id])));
       case 'claim':
         return done(await tx('Claim', () => write('claim', [id])));
       case 'settle':
