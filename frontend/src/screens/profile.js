@@ -3,7 +3,15 @@ import { head, refresh, showError } from './util.js';
 
 export async function mount(root) {
   let count = '…';
-  try { count = String(await read('marketCount')); } catch { /* optional */ }
+  let mine = 0;
+  try {
+    const n = Number(await read('marketCount'));
+    count = String(n);
+    if (state.account) {
+      const all = await Promise.all(Array.from({ length: n }, (_, i) => read('getMarket', [BigInt(i)]).catch(() => null)));
+      mine = all.filter((m) => m && same(m.creator, state.account)).length;
+    }
+  } catch { /* optional */ }
   let owed = 0n;
   try { if (state.account) owed = await read('pendingWithdrawals', [state.account]); } catch { /* optional */ }
   const isOwner = same(state.account, state.owner);
@@ -20,7 +28,8 @@ export async function mount(root) {
         <div class="kv"><span class="k">Roles</span><span>${roles.length ? esc(roles.join(', ')) : 'Regular user'}</span></div>
         <div class="kv"><span class="k">Network</span><span>BNB Smart Chain testnet (97)</span></div>
         <div class="kv"><span class="k">Contract</span><span><a class="mono" target="_blank" rel="noreferrer noopener" href="${EXPLORER}/address/${CONTRACT}">${esc(CONTRACT)}</a></span></div>
-        <div class="kv"><span class="k">Markets on Veil (everyone)</span><span>${esc(count)}</span></div>
+        <div class="kv"><span class="k">Markets you created</span><span>${esc(mine)}</span></div>
+        <div class="kv"><span class="k">All markets on Veil</span><span>${esc(count)}</span></div>
         <div class="kv"><span class="k">Bonds to withdraw</span><span>${esc((Number(owed) / 1e18).toString())} tBNB ${owed > 0n ? '<button class="btn small" id="withdraw" style="margin-left:8px">Withdraw</button>' : ''}</span></div>
         <div id="err2"></div>
       </section>
