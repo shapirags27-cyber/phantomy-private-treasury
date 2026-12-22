@@ -63,7 +63,10 @@ void describe('PhorvaVeil', async function () {
       resolutionRule: 'BTC/USD price on CoinGecko at the measurement time is below the target price.',
       newsSource: 'Fed announces rate cut',
       asset,
+      asset2: '',
+      kind: 0,
       baselinePrice: asset ? 100_000_00000000n : 0n,
+      baselinePrice2: 0n,
       targetPrice: asset ? 97_000_00000000n : 0n,
       yesIfBelow: true,
       closeTime: now + closeIn,
@@ -251,6 +254,43 @@ void describe('PhorvaVeil', async function () {
     );
     await veil.write.createMarket([input], { account: alice.account, value: BOND });
     assert.equal(await veil.read.marketCount(), 1n);
+  });
+
+  void it('relative and move markets validate their structured fields', async function () {
+    const veil = await deploy();
+    const now = (await publicClient.getBlock()).timestamp;
+    const base = marketInput(now, 100n, 'BTC');
+    const rel = { ...base, kind: 1, asset2: 'SOL', baselinePrice: 100_000_00000000n, baselinePrice2: 200_00000000n, targetPrice: 0n };
+    await assert.rejects(
+      veil.write.createMarket([{ ...rel, asset2: '' }], { account: alice.account, value: BOND }),
+      /two baselines/,
+    );
+    await assert.rejects(
+      veil.write.createMarket([{ ...rel, asset2: 'BTC' }], { account: alice.account, value: BOND }),
+      /Same asset/,
+    );
+    await veil.write.createMarket([rel], { account: alice.account, value: BOND });
+    const move = { ...base, kind: 2, targetPrice: 300n, yesIfBelow: false };
+    await assert.rejects(
+      veil.write.createMarket([{ ...move, targetPrice: 0n }], { account: alice.account, value: BOND }),
+      /Move needs/,
+    );
+    await assert.rejects(
+      veil.write.createMarket([{ ...move, targetPrice: 20000n }], { account: alice.account, value: BOND }),
+      /Move needs/,
+    );
+    await veil.write.createMarket([move], { account: alice.account, value: BOND });
+    await assert.rejects(
+      veil.write.createMarket([{ ...base, kind: 9 }], { account: alice.account, value: BOND }),
+      /Unknown kind/,
+    );
+    await assert.rejects(
+      veil.write.createMarket([{ ...base, asset: '', kind: 1 }], { account: alice.account, value: BOND }),
+      /Text-only/,
+    );
+    const m = await veil.read.getMarket([0n]);
+    assert.equal(m.kind, 1);
+    assert.equal(m.asset2, 'SOL');
   });
 
   void it('creator bond is refundable after resolution and withdrawable once', async function () {

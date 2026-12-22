@@ -94,6 +94,9 @@ await send(
       resolutionRule: 'BTC/USD price on CoinGecko at the measurement time is below the target price (demo market: target is $10,000,000, so the live price settles it YES).',
       newsSource: 'Fed announces rate cut (demo)',
       asset: 'BTC',
+      asset2: '',
+      kind: 0,
+      baselinePrice2: 0n,
       baselinePrice: 100000_00000000n,
       targetPrice: 10_000_000_00000000n, // demo: far above any real price, so the live feed says YES
       yesIfBelow: true,

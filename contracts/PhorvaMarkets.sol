@@ -17,8 +17,10 @@ import {PhorvaLedger} from "./PhorvaLedger.sol";
 ///        resolves or is voided through no fault of the creator. The owner can slash it for spam / unresolvable markets.
 ///      - Trading closes at `closeTime`; the measurement happens at `resolveAfter` (strictly later, by MIN_GAP), so
 ///        nobody trades after the answer is visible.
-///      - Markets with an `asset` are machine-resolvable: YES iff the asset price at `resolveAfter` is >= `targetPrice`
-///        (or < `targetPrice` when `yesIfBelow`).
+///      - Markets with an `asset` are machine-resolvable by kind:
+///          0 THRESHOLD: YES iff price(asset) at `resolveAfter` is >= `targetPrice` (or < when `yesIfBelow`)
+///          1 RELATIVE:  YES iff asset's return since creation beats asset2's return (price/baseline)
+///          2 MOVE:      YES iff |price/baseline - 1| >= `targetPrice` basis points, in either direction
 ///        An automated keeper (the `resolver` account) proposes the result with its evidence; anyone can dispute during
 ///        the dispute window (by posting a bond); the owner arbitrates disputes.
 ///      - If nobody resolves within STALE_AFTER of `resolveAfter`, anyone can void the market and everyone is refunded.
@@ -41,8 +43,11 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         string resolutionRule; // human-readable exact rule + data source
         string newsSource; // headline or URL that triggered the market
         string asset; // price-feed symbol, e.g. "BTC"; empty = text-only market (resolved by resolver + owner)
-        uint64 baselinePrice; // asset price (1e8 scale) when created, for transparency
-        uint64 targetPrice; // threshold price (1e8 scale)
+        string asset2; // second asset, only for kind RELATIVE
+        uint8 kind; // 0 THRESHOLD, 1 RELATIVE, 2 MOVE (see below)
+        uint64 baselinePrice; // asset price (1e8 scale) when created
+        uint64 baselinePrice2; // second asset price when created (RELATIVE only)
+        uint64 targetPrice; // THRESHOLD: price (1e8). MOVE: minimum absolute move in basis points. RELATIVE: unused (0)
         bool yesIfBelow; // false: YES iff price >= target at resolveAfter; true: YES iff price < target
         uint64 closeTime; // trading ends
         uint64 resolveAfter; // measurement time
@@ -53,7 +58,10 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         string resolutionRule;
         string newsSource;
         string asset;
+        string asset2;
+        uint8 kind;
         uint64 baselinePrice;
+        uint64 baselinePrice2;
         uint64 targetPrice;
         bool yesIfBelow;
         address creator;
@@ -162,7 +170,19 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         require(bytes(p.newsSource).length <= MAX_TEXT && bytes(p.asset).length <= 16, "Text too long");
         require(p.closeTime > block.timestamp, "Close in the past");
         require(p.resolveAfter >= p.closeTime + MIN_GAP, "Measure too soon after close");
-        if (bytes(p.asset).length > 0) require(p.targetPrice > 0, "Target price required");
+        require(bytes(p.asset2).length <= 16, "Text too long");
+        if (bytes(p.asset).length == 0) {
+            require(p.kind == 0, "Text-only market");
+        } else if (p.kind == 0) {
+            require(p.targetPrice > 0, "Target price required");
+        } else if (p.kind == 1) {
+            require(bytes(p.asset2).length > 0 && p.baselinePrice > 0 && p.baselinePrice2 > 0, "Relative needs two baselines");
+            require(keccak256(bytes(p.asset)) != keccak256(bytes(p.asset2)), "Same asset");
+        } else if (p.kind == 2) {
+            require(p.baselinePrice > 0 && p.targetPrice >= 1 && p.targetPrice <= 10_000, "Move needs baseline and bps");
+        } else {
+            revert("Unknown kind");
+        }
 
         marketId = marketCount++;
         Market storage m = _markets[marketId];
@@ -170,6 +190,9 @@ abstract contract PhorvaMarkets is PhorvaLedger {
         m.resolutionRule = p.resolutionRule;
         m.newsSource = p.newsSource;
         m.asset = p.asset;
+        m.asset2 = p.asset2;
+        m.kind = p.kind;
+        m.baselinePrice2 = p.baselinePrice2;
         m.baselinePrice = p.baselinePrice;
         m.targetPrice = p.targetPrice;
         m.yesIfBelow = p.yesIfBelow;
