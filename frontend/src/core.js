@@ -175,7 +175,21 @@ export async function connect() {
     notify('Approve the sign-in message in your wallet. It is free and sends no transaction.', 'busy');
     const message = `Sign in to Phorva Veil\n\nThis proves you control ${account}.\nIt costs no gas and sends no transaction.\nTime: ${new Date().toISOString()}`;
     const hex = '0x' + Array.from(new TextEncoder().encode(message)).map((b) => b.toString(16).padStart(2, '0')).join('');
-    await provider.request({ method: 'personal_sign', params: [hex, account] });
+    // Wallets disagree on the parameter order, so try the common forms. A user rejection stops immediately.
+    const attempts = [[hex, account], [account, hex], [message, account]];
+    let signed = false;
+    let lastErr;
+    for (const params of attempts) {
+      try {
+        await provider.request({ method: 'personal_sign', params });
+        signed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err?.code === 4001 || /reject|denied|cancel/i.test(err?.message || '')) throw err;
+      }
+    }
+    if (!signed) throw lastErr;
     buildSession(account);
     await loadRoles();
     touch();
