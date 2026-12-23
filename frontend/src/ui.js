@@ -40,6 +40,7 @@ const FINANCE = ['SPX', 'NDX', 'GOLD', 'OIL', 'DXY', 'US10Y', 'VIX'];
 const TECH = ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'TSLA'];
 const NAMES = {
   BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', BNB: 'BNB', XRP: 'XRP', DOGE: 'Dogecoin',
+  NVDA: 'Nvidia', AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet', AMZN: 'Amazon', META: 'Meta', TSLA: 'Tesla',
   SPX: 'S&P 500', NDX: 'Nasdaq', GOLD: 'Gold', OIL: 'Brent oil', DXY: 'US dollar index', US10Y: 'US 10y yield', VIX: 'VIX',
 };
 export const assetName = (sym) => NAMES[String(sym || '').toUpperCase()] || String(sym || '');

@@ -11,7 +11,12 @@
 // publishes it from the keeper account (the bond is recycled after settlement). It is rule-based, not an LLM.
 // Prices: crypto = CoinGecko cross-checked with Coinbase. Everything else = Yahoo Finance (single source, stated in the evidence).
 // The key (KEEPER_KEY) is the contract's `resolver`. It must hold gas money only, never user funds.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 // ------------------------------------------------------------------ assets
@@ -390,7 +395,9 @@ const yahooUrl = (t, q) => `https://query1.finance.yahoo.com/v8/finance/chart/${
 const iso = (s) => new Date(s * 1000).toISOString().slice(0, 16) + 'Z';
 
 /** Returns { price, evidence } or throws if the data is missing / broken / sources disagree. */
-export async function priceAt(asset, ts) {
+export async function priceAt(asset, ts, opts = {}) {
+  const maxAge = opts.maxAge ?? MAX_SAMPLE_AGE;
+  const maxGap = opts.maxGap ?? MAX_SOURCE_GAP;
   const a = ASSETS[asset];
   if (!a) throw new Error(`unsupported asset ${asset}`);
   if (a.yh) {
@@ -404,11 +411,11 @@ export async function priceAt(asset, ts) {
   if (a.cb) {
     try { samples.push({ src: 'Coinbase', ...(await coinbase(a.cb, ts)) }); } catch (e) { console.log(`  ${e.message}`); }
   }
-  const fresh = samples.filter((s) => Math.abs(s.at - ts) <= MAX_SAMPLE_AGE && Number.isFinite(s.price) && s.price > 0);
+  const fresh = samples.filter((s) => Math.abs(s.at - ts) <= maxAge && Number.isFinite(s.price) && s.price > 0);
   if (!fresh.length) throw new Error('no sample close enough to the measurement time');
   if (fresh.length > 1) {
     const [x, y] = [fresh[0].price, fresh[1].price];
-    if (Math.abs(x - y) / Math.min(x, y) > MAX_SOURCE_GAP) throw new Error(`sources disagree: ${x} vs ${y}`);
+    if (Math.abs(x - y) / Math.min(x, y) > maxGap) throw new Error(`sources disagree: ${x} vs ${y}`);
   }
   return { price: fresh[0].price, evidence: fresh.map((s) => `${s.src} ${s.price} @${s.at}`).join('; ') };
 }
@@ -425,6 +432,117 @@ async function spot(symbols) {
     try { out[s] = parseYahooSpot(await getJson(yahooUrl(ASSETS[s].yh, 'range=5d'))); } catch (e) { console.log(`  spot ${s}: ${e.message}`); }
   }
   return out;
+}
+
+// ------------------------------------------------------------------ price board (browsers cannot call Yahoo, so the keeper publishes one file)
+
+/** Latest trade { price, at } from a Yahoo chart response. */
+export function parseYahooQuote(json) {
+  const price = parseYahooSpot(json);
+  const r = json?.chart?.result?.[0];
+  const t = (r?.timestamp || []).filter(Number.isFinite);
+  const at = Number.isFinite(r?.meta?.regularMarketTime) ? r.meta.regularMarketTime : t[t.length - 1];
+  return { price, at: Number.isFinite(at) ? at : null };
+}
+
+const round6 = (x) => Math.round(x * 1e6) / 1e6;
+
+/** { updated, prices: {SYM: usd}, asOf: {SYM: unix} } or null when nothing could be fetched. `get` is injectable for tests. */
+export async function buildBoard({ get = getJson, nowSec = Math.floor(Date.now() / 1000), log = console.log } = {}) {
+  const prices = {};
+  const asOf = {};
+  const crypto = Object.keys(ASSETS).filter((s) => !isYahoo(s));
+  try {
+    const res = await get(`https://api.coingecko.com/api/v3/simple/price?ids=${crypto.map((s) => ASSETS[s].cg).join(',')}&vs_currencies=usd`);
+    for (const s of crypto) {
+      const p = res?.[ASSETS[s].cg]?.usd;
+      if (Number.isFinite(p) && p > 0) prices[s] = round6(p);
+    }
+  } catch (e) { log(`  board: coingecko ${e.message}`); }
+  await Promise.all(crypto.filter((s) => !(s in prices) && ASSETS[s].cb).map(async (s) => {
+    try {
+      const d = await get(`https://api.coinbase.com/v2/prices/${ASSETS[s].cb}/spot`);
+      const p = Number(d?.data?.amount);
+      if (Number.isFinite(p) && p > 0) prices[s] = round6(p);
+    } catch (e) { log(`  board: coinbase ${s} ${e.message}`); }
+  }));
+  await Promise.all(Object.keys(ASSETS).filter(isYahoo).map(async (s) => {
+    try {
+      const q = parseYahooQuote(await get(yahooUrl(ASSETS[s].yh, 'range=5d')));
+      prices[s] = round6(q.price);
+      if (q.at) asOf[s] = q.at;
+    } catch (e) { log(`  board: ${s} ${e.message}`); }
+  }));
+  if (!Object.keys(prices).length) return null;
+  return { updated: nowSec, prices, asOf };
+}
+
+export const scrub = (text, token) => (token ? String(text).split(token).join('***') : String(text));
+
+/** The git commands that publish the board. Pure, so tests can inspect them. */
+export function pushCommands(repo, token) {
+  return [
+    ['init', '-q', '-b', 'data'],
+    ['add', 'prices.json'],
+    ['-c', 'user.name=phorva-keeper', '-c', 'user.email=keeper@users.noreply.github.com', 'commit', '-q', '-m', 'price board'],
+    ['push', '-q', '--force', `https://x-access-token:${token}@github.com/${repo}.git`, 'HEAD:refs/heads/data'],
+  ];
+}
+
+/** Force-push prices.json to the `data` branch from a throwaway repo. Never throws; never logs the token. */
+export async function publishBoard(board, { env = process.env, run = promisify(execFile), log = console.log } = {}) {
+  if (!board) return false;
+  const file = env.PRICES_FILE;
+  if (file) { try { writeFileSync(file, JSON.stringify(board)); } catch (e) { log(`  board: could not write ${file}: ${e.message}`); } }
+  const token = env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPOSITORY;
+  if (!token || !repo || env.PUBLISH_PRICES === 'off') return false;
+  let dir;
+  try {
+    dir = await mkdtemp(join(tmpdir(), 'pv-board-'));
+    await writeFile(join(dir, 'prices.json'), JSON.stringify(board));
+    for (const args of pushCommands(repo, token)) {
+      await run('git', args, { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
+    }
+    log(`  price board published (${Object.keys(board.prices).length} assets)`);
+    return true;
+  } catch (e) {
+    log(`  price board not published: ${scrub(String(e.stderr || e.message).split('\n')[0], token)}`);
+    return false;
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// ------------------------------------------------------------------ baseline check for markets created in a browser
+
+/** When was the market created? The site sets closeTime = c + max(600, (resolveAfter - c) / 4). */
+export function creationTime(closeTime, resolveAfter) {
+  const close = Number(closeTime);
+  const res = Number(resolveAfter);
+  const cB = (4 * close - res) / 3;
+  return Math.round((res - cB) / 4 >= 600 ? cB : close - 600);
+}
+export const baselineLimit = (asset) => (ASSETS[asset]?.cls === 'crypto' ? 0.025 : 0.03);
+
+/**
+ * Compare a creator-supplied baseline with the real price at creation time.
+ * `lookup(asset, ts)` returns { price }. Returns { status: 'ok' | 'skip' | 'unverifiable', pct?, asset? }.
+ */
+export async function baselineCheck(m, keeper, lookup) {
+  if (String(m.creator).toLowerCase() === String(keeper).toLowerCase()) return { status: 'ok', why: 'curator' };
+  if (m.kind !== 1 && m.kind !== 2) return { status: 'ok', why: 'threshold' };
+  const c = creationTime(m.closeTime, m.resolveAfter);
+  const legs = [[m.asset, m.baselinePrice]];
+  if (m.kind === 1) legs.push([m.asset2, m.baselinePrice2]);
+  let worst = null;
+  for (const [asset, base] of legs) {
+    let real;
+    try { real = (await lookup(asset, c)).price; } catch { return { status: 'unverifiable', asset }; }
+    const dev = Math.abs(Number(base) / 1e8 / real - 1);
+    if (dev > baselineLimit(asset) && (!worst || dev > worst.dev)) worst = { dev, asset };
+  }
+  return worst ? { status: 'skip', pct: Math.round(worst.dev * 1000) / 10, asset: worst.asset } : { status: 'ok' };
 }
 
 async function headlines() {
@@ -479,6 +597,15 @@ async function main() {
     console.log(`  ${functionName} ok (${hash})`);
   }
 
+  const warned = new Set();
+  let lastBoard = 0;
+  async function maybePublishBoard() {
+    const every = Number(process.env.PRICE_PUBLISH_MIN || 4) * 60_000;
+    if (Date.now() - lastBoard < every) return;
+    lastBoard = Date.now();
+    try { await publishBoard(await buildBoard()); } catch (e) { console.log(`  price board: ${String(e.message).split('\n')[0]}`); }
+  }
+
   async function step(id) {
     const m = await read('getMarket', [id]);
     const now = Number((await publicClient.getBlock()).timestamp);
@@ -501,6 +628,15 @@ async function main() {
         return console.log(`${label}: this key is not the resolver, skipping`);
       }
       const ts = Number(m.resolveAfter);
+      const chk = await baselineCheck(m, account.address, (asset, t) => priceAt(asset, t, { maxAge: 35 * 60, maxGap: 0.03 }));
+      if (chk.status !== 'ok') {
+        const key = `${id}:${chk.status}`;
+        if (!warned.has(key)) {
+          warned.add(key);
+          console.log(chk.status === 'skip' ? `skip #${id}: baseline off by ${chk.pct}% on ${chk.asset} (creator-supplied)` : `skip #${id}: cannot verify the baseline yet (${chk.asset} price lookup failed), will retry`);
+        }
+        return;
+      }
       const a1 = await priceAt(m.asset, ts);
       let yes;
       let text;
@@ -556,6 +692,7 @@ async function main() {
   }
 
   async function runOnce() {
+    await maybePublishBoard();
     const count = Number(await read('marketCount'));
     console.log(`keeper ${account.address} on ${CONTRACT}: ${count} markets`);
     const bal = await publicClient.getBalance({ address: account.address });

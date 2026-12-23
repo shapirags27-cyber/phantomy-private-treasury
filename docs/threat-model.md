@@ -53,3 +53,8 @@
 ## Curator coverage and price sources
 
 Non-crypto markets (indices, gold, oil, the dollar index, yields, VIX, large tech stocks) are priced from a single source, Yahoo Finance, with no second-source cross-check. A wrong or manipulated Yahoo value could therefore produce a wrong proposal. The proposal always carries its evidence, there is a dispute window, the owner can arbitrate, and anyone can void a stale market after 7 days, but this is a stated trust assumption (together with the keeper and the owner). Crypto prices keep the two-source check (CoinGecko vs Coinbase within 1%). The curator's headline-to-market mapping is plain rules over public RSS feeds; it cannot decide outcomes, only propose questions.
+
+## Price board and creator baselines
+- The board on the `data` branch is written only by the keeper's workflow token and is a convenience for the site; a stale or wrong board cannot settle a market by itself.
+- Browser-created RELATIVE and MOVE markets carry a creator-supplied baseline. The keeper compares it with the price at the estimated creation time and refuses to propose a result if it is off by more than 2.5% (crypto) or 3% (other assets). Such a market is refunded through `voidStale` after 7 days. Threshold markets need no baseline.
+- Non-crypto prices still come from one source (Yahoo Finance); creation time is estimated from the market's close and resolve times.
