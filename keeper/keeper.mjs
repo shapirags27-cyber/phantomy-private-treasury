@@ -1,80 +1,380 @@
-// Phorva Veil keeper: the automated resolver.
+// Phorva Veil keeper: the automated resolver and curator.
 // Each run walks every market and does whatever is due:
 //   Open past closeTime      -> closeMarket (pool totals become publicly decryptable)
 //   Closed                   -> public decrypt (KMS-signed) -> finalizeMarket
-//   Finalized past measure   -> read the LIVE price from two sources, propose YES/NO with the evidence
+//   Finalized past measure   -> read the LIVE price, propose YES/NO with the evidence
 //   Proposed past dispute    -> finalizeResult
 // Rules are deterministic, by market kind (see PhorvaMarkets.sol): THRESHOLD, RELATIVE (A beats B), MOVE (|change| >= x bps).
 // No free-form AI judgment on money outcomes.
-// It also CURATES: a few times a day it reads live crypto news (RSS), drafts a structured market from a headline and
-// publishes it from the keeper account (bond is recycled after settlement). It is rule-based, not an LLM.
+// It also CURATES: through the day it reads live news (RSS) in five categories (crypto, finance, tech, business, world),
+// drafts a structured market from a headline over a tradable proxy (a crypto coin, an index, gold, oil, a stock...) and
+// publishes it from the keeper account (the bond is recycled after settlement). It is rule-based, not an LLM.
+// Prices: crypto = CoinGecko cross-checked with Coinbase. Everything else = Yahoo Finance (single source, stated in the evidence).
 // The key (KEEPER_KEY) is the contract's `resolver`. It must hold gas money only, never user funds.
 import { readFileSync } from 'node:fs';
-import { createPublicClient, createWalletClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { bscTestnet as viemBsc } from 'viem/chains';
-import { ZamaSDK, memoryStorage } from '@zama-fhe/sdk';
-import { createConfig } from '@zama-fhe/sdk/viem';
-import { node } from '@zama-fhe/sdk/node';
-import { bscTestnet } from '@zama-fhe/sdk/chains';
+import { pathToFileURL } from 'node:url';
 
-const here = (f) => new URL(f, import.meta.url);
-const art = JSON.parse(readFileSync(here('../deploy/PhorvaVeil.json'), 'utf8'));
-const deployed = JSON.parse(readFileSync(here('../deploy/bsc-testnet.veil.json'), 'utf8'));
-const { KEEPER_KEY, RPC_URL = 'https://bsc-testnet-dataseed.bnbchain.org' } = process.env;
-if (!KEEPER_KEY) throw new Error('KEEPER_KEY is required');
+// ------------------------------------------------------------------ assets
 
-const CONTRACT = deployed.address;
-const chain = { ...viemBsc, rpcUrls: { default: { http: [RPC_URL] } } };
-const publicClient = createPublicClient({ chain, transport: http(RPC_URL) });
-const account = privateKeyToAccount(KEEPER_KEY.startsWith('0x') ? KEEPER_KEY : `0x${KEEPER_KEY}`);
-const walletClient = createWalletClient({ account, chain, transport: http(RPC_URL) });
-const sdk = new ZamaSDK(
-  createConfig({
-    chains: [bscTestnet],
-    publicClient,
-    walletClient,
-    storage: memoryStorage,
-    relayers: { [bscTestnet.id]: node() },
-  }),
-);
-
-const S = { Open: 0, Closed: 1, Finalized: 2, Proposed: 3, Disputed: 4, Resolved: 5, Voided: 6 };
-const FEEDS = {
-  BTC: { cg: 'bitcoin', cb: 'BTC-USD' },
-  ETH: { cg: 'ethereum', cb: 'ETH-USD' },
-  SOL: { cg: 'solana', cb: 'SOL-USD' },
-  BNB: { cg: 'binancecoin', cb: null },
-  XRP: { cg: 'ripple', cb: 'XRP-USD' },
-  DOGE: { cg: 'dogecoin', cb: 'DOGE-USD' },
+// bps = [3-hour, 24-hour] size of a "meaningful" move for that asset. cls: crypto (24/7), us (US stock hours), fx24 (24x5).
+export const ASSETS = {
+  BTC: { name: 'Bitcoin', cls: 'crypto', cg: 'bitcoin', cb: 'BTC-USD', bps: [120, 250] },
+  ETH: { name: 'Ethereum', cls: 'crypto', cg: 'ethereum', cb: 'ETH-USD', bps: [150, 300] },
+  SOL: { name: 'Solana', cls: 'crypto', cg: 'solana', cb: 'SOL-USD', bps: [200, 400] },
+  BNB: { name: 'BNB', cls: 'crypto', cg: 'binancecoin', cb: null, bps: [120, 250] },
+  XRP: { name: 'XRP', cls: 'crypto', cg: 'ripple', cb: 'XRP-USD', bps: [200, 400] },
+  DOGE: { name: 'Dogecoin', cls: 'crypto', cg: 'dogecoin', cb: 'DOGE-USD', bps: [250, 500] },
+  SPX: { name: 'the S&P 500', cls: 'us', yh: '^GSPC', bps: [40, 100], unit: 'index' },
+  NDX: { name: 'the Nasdaq', cls: 'us', yh: '^IXIC', bps: [60, 140], unit: 'index' },
+  VIX: { name: 'the VIX volatility index', cls: 'us', yh: '^VIX', bps: [500, 1000], unit: 'index' },
+  GOLD: { name: 'gold', cls: 'fx24', yh: 'GC=F', bps: [40, 100], unit: 'oz' },
+  OIL: { name: 'Brent crude oil', cls: 'fx24', yh: 'BZ=F', bps: [80, 200], unit: 'bbl' },
+  DXY: { name: 'the US dollar index', cls: 'fx24', yh: 'DX-Y.NYB', bps: [20, 50], unit: 'index' },
+  US10Y: { name: 'the US 10-year yield', cls: 'fx24', yh: '^TNX', bps: [100, 250], unit: 'pct' },
+  NVDA: { name: 'Nvidia', cls: 'us', yh: 'NVDA', bps: [150, 300] },
+  AAPL: { name: 'Apple', cls: 'us', yh: 'AAPL', bps: [80, 180] },
+  MSFT: { name: 'Microsoft', cls: 'us', yh: 'MSFT', bps: [80, 180] },
+  GOOGL: { name: 'Alphabet (Google)', cls: 'us', yh: 'GOOGL', bps: [90, 200] },
+  AMZN: { name: 'Amazon', cls: 'us', yh: 'AMZN', bps: [100, 220] },
+  META: { name: 'Meta', cls: 'us', yh: 'META', bps: [120, 250] },
+  TSLA: { name: 'Tesla', cls: 'us', yh: 'TSLA', bps: [200, 400] },
 };
-const NAMES = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', BNB: 'BNB', XRP: 'XRP', DOGE: 'Dogecoin' };
-const MAX_SOURCE_GAP = 0.01; // two sources must agree within 1%
-const MAX_SAMPLE_AGE = 15 * 60; // price sample must be within 15 min of the measurement time
+export const isYahoo = (a) => !!ASSETS[a]?.yh;
+const MAX_SOURCE_GAP = 0.01; // two crypto sources must agree within 1%
+const MAX_SAMPLE_AGE = 15 * 60; // sample must be within 15 min of the measurement time
+const MAX_CLOSED_AGE = 4 * 86400; // a closed exchange's last trade may be up to 4 days old
+const UA = 'Mozilla/5.0 (compatible; phorva-veil-keeper)';
 
-const read = (fn, args = []) => publicClient.readContract({ address: CONTRACT, abi: art.abi, functionName: fn, args });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function send(functionName, args, opts = {}) {
-  const hash = await walletClient.writeContract({
-    address: CONTRACT, abi: art.abi, functionName, args, account, chain, ...(opts.value !== undefined ? { value: opts.value } : {}),
-  });
-  const r = await publicClient.waitForTransactionReceipt({ hash });
-  if (r.status !== 'success') throw new Error(`${functionName} reverted`);
-  console.log(`  ${functionName} ok (${hash})`);
+// ------------------------------------------------------------------ trading hours
+
+// "us" = US stocks/indices. Winter hours are 14:30-21:00 UTC and summer 13:30-20:00, so the window below is inside both.
+// "fx24" = gold/oil/dollar/yields: nearly 24x5, Mon 00:00 UTC to Fri 20:55 UTC.
+export function isOpen(cls, ts) {
+  if (cls === 'crypto') return true;
+  const d = new Date(ts * 1000);
+  const dow = d.getUTCDay();
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (dow === 0 || dow === 6) return false;
+  if (cls === 'us') return mins >= 14 * 60 + 35 && mins <= 19 * 60 + 55;
+  if (dow === 5) return mins <= 20 * 60 + 55;
+  return true;
+}
+/** The market must be open now AND when the price is measured, so "unchanged because closed" cannot decide a market. */
+export const eligible = (asset, nowSec, horizon) =>
+  !!ASSETS[asset] && isOpen(ASSETS[asset].cls, nowSec) && isOpen(ASSETS[asset].cls, nowSec + horizon);
+
+// ------------------------------------------------------------------ price parsing (pure, tested offline)
+
+/** Last 1-minute bar at or before `ts`. closed=true when it is older than 15 min (exchange closed). */
+export function parseYahoo(json, ts) {
+  const r = json?.chart?.result?.[0];
+  if (!r) throw new Error('yahoo: empty response');
+  const t = r.timestamp || [];
+  const c = r.indicators?.quote?.[0]?.close || [];
+  let idx = -1;
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (t[i] <= ts && Number.isFinite(c[i]) && c[i] > 0) { idx = i; break; }
+  }
+  if (idx < 0) throw new Error('yahoo: no valid bar at or before the measurement time');
+  const gap = ts - t[idx];
+  if (gap > MAX_CLOSED_AGE) throw new Error('yahoo: last trade is more than 4 days old');
+  return { price: c[idx], at: t[idx], closed: gap > MAX_SAMPLE_AGE };
+}
+export function parseYahooSpot(json) {
+  const r = json?.chart?.result?.[0];
+  let p = r?.meta?.regularMarketPrice;
+  if (!(Number.isFinite(p) && p > 0)) {
+    const c = (r?.indicators?.quote?.[0]?.close || []).filter((x) => Number.isFinite(x) && x > 0);
+    p = c[c.length - 1];
+  }
+  if (!(Number.isFinite(p) && p > 0)) throw new Error('yahoo: no usable spot price');
+  return p;
 }
 
-async function getJson(url) {
-  const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'phorva-veil-keeper' } });
+// ------------------------------------------------------------------ curator logic (pure, tested offline)
+
+export const CATS = ['crypto', 'finance', 'tech', 'business', 'world'];
+const SLOT_HOURS = 4; // up to 6 markets a day, spread out
+export const MAX_PER_DAY = 6;
+export const MAX_PER_CAT = 2;
+export const H3 = 10800;
+export const H24 = 86400;
+const MIN_KEEPER_BALANCE = 0.06; // tBNB: one bond + gas
+
+export const RSS = [
+  { cat: 'crypto', outlet: 'coindesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
+  { cat: 'crypto', outlet: 'cointelegraph', url: 'https://cointelegraph.com/rss' },
+  { cat: 'finance', outlet: 'cnbc', url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html' },
+  { cat: 'finance', outlet: 'marketwatch', url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories' },
+  { cat: 'tech', outlet: 'techcrunch', url: 'https://techcrunch.com/feed/' },
+  { cat: 'tech', outlet: 'theverge', url: 'https://www.theverge.com/rss/index.xml' },
+  { cat: 'business', outlet: 'bbc', url: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
+  { cat: 'world', outlet: 'bbc', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
+  { cat: 'world', outlet: 'aljazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml' },
+];
+
+const decode = (s) =>
+  s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ').trim();
+
+/** Titles from RSS (<item>) or Atom (<entry>). */
+export function parseFeed(xml, limit = 25) {
+  const out = [];
+  for (const m of xml.matchAll(/<(?:item|entry)[\s>][\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/g)) {
+    const t = decode(m[1]);
+    if (t.length > 20) out.push(t);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// Topic rules: headline -> specs. Spec = kind:A[:B], kind in rise|fall|move|rel. {CO} = the company named in the headline.
+const COMPANIES = [
+  ['NVDA', /\b(nvidia|nvda)\b/i], ['AAPL', /\b(apple|iphone|ipad)\b/i], ['MSFT', /\b(microsoft|openai|azure|copilot)\b/i],
+  ['GOOGL', /\b(google|alphabet|gemini|youtube)\b/i], ['AMZN', /\b(amazon|aws)\b/i],
+  ['META', /\b(meta platforms|facebook|instagram|whatsapp|zuckerberg|meta)\b/i], ['TSLA', /\b(tesla|musk)\b/i],
+];
+const CRYPTO_WORDS = [
+  ['BTC', /\b(bitcoin|btc)\b/i], ['ETH', /\b(ethereum|ether|eth)\b/i], ['SOL', /\b(solana|sol)\b/i],
+  ['BNB', /\b(bnb|binance)\b/i], ['XRP', /\bxrp\b/i], ['DOGE', /\b(doge|dogecoin)\b/i],
+];
+export const company = (title) => COMPANIES.find(([, re]) => re.test(title))?.[0] || null;
+export const mentionedCrypto = (title) => CRYPTO_WORDS.find(([, re]) => re.test(title))?.[0] || null;
+
+const TOPICS = [
+  { test: /\b(earnings|quarterly results|revenue|profit|ipo|merger|acquisition|acquire|layoffs?|job cuts)\b/i, drafts: ['move:{CO}', 'rel:{CO}:NDX', 'fall:{CO}'] },
+  { test: /\b(nvidia|nvda|chips?|semiconductors?|\bAI\b|artificial intelligence|data centers?)\b/i, drafts: ['rel:NVDA:NDX', 'move:NVDA', 'move:NDX'] },
+  { test: /\b(oil|opec|crude|brent|iran|israel|gaza|russia|ukraine|war|sanctions?|shipping|red sea|strait|missile|ceasefire)\b/i, drafts: ['move:OIL', 'rise:OIL', 'rise:GOLD', 'rel:GOLD:SPX'] },
+  { test: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|central bank|jobs report|unemployment|payrolls?|recession|gdp)\b/i, drafts: ['move:SPX', 'move:GOLD', 'rel:BTC:SPX', 'move:US10Y', 'move:BTC'] },
+  { test: /\b(tariffs?|trade war|trade deal|trade talks|china|export controls?)\b/i, drafts: ['fall:SPX', 'move:SPX', 'rel:NDX:SPX'] },
+  { test: /\b(dollar|yen|euro|currency|currencies|forex|devaluation)\b/i, drafts: ['move:DXY', 'rise:GOLD', 'rel:GOLD:DXY'] },
+  { test: /\b(bonds?|yields?|treasur(?:y|ies)|debt ceiling|deficit)\b/i, drafts: ['move:US10Y', 'move:DXY', 'move:SPX'] },
+  { test: /\b(volatility|sell-?off|crash|plunge|tumble|slump|panic|rout)\b/i, drafts: ['rise:VIX', 'fall:SPX', 'move:SPX'] },
+  { test: /\b(gold|silver|safe haven)\b/i, drafts: ['move:GOLD', 'rise:GOLD', 'rel:GOLD:SPX'] },
+  { test: /\b(stocks?|wall street|shares|dow|s&p|nasdaq|markets? (?:rally|close|open))\b/i, drafts: ['move:SPX', 'move:NDX', 'rel:NDX:SPX'] },
+  { cats: ['crypto'], test: /\b(etf|sec|approval|approves|approved|regulat\w*|lawsuit|court|ban|bill|stablecoin)\b/i, drafts: ['rise:BTC', 'rise:ETH', 'rel:SOL:ETH'] },
+  { cats: ['crypto'], test: /\b(hack\w*|exploit\w*|breach\w*|stolen|drain\w*|outage|liquidat\w*)\b/i, drafts: ['fall:ETH', 'fall:BTC', 'move:BNB'] },
+];
+
+/** Specs suggested by one headline (empty if it matches nothing). */
+export function draftsForHeadline(title, cat) {
+  const out = [];
+  const co = company(title);
+  for (const t of TOPICS) {
+    if (t.cats && !t.cats.includes(cat)) continue;
+    if (!t.test.test(title)) continue;
+    out.push(...t.drafts.map((s) => s.replaceAll('{CO}', co || 'SPX')));
+  }
+  if (co) out.push(`move:${co}`, `rel:${co}:NDX`);
+  const cr = mentionedCrypto(title);
+  if (cr) out.push(cr === 'BTC' ? 'move:BTC' : `rel:${cr}:BTC`, `move:${cr}`);
+  return [...new Set(out.filter((s) => specAssets(s).every((a) => ASSETS[a])))].filter((s) => {
+    const [k, a, b] = s.split(':');
+    return !(k === 'rel' && a === b);
+  });
+}
+
+// "market watch" fallbacks per category (no headline needed) and a crypto proxy that is tradable at weekends.
+export const WATCH = {
+  crypto: ['move:BTC', 'rel:ETH:BTC', 'move:ETH', 'rel:SOL:ETH', 'move:BNB'],
+  finance: ['move:SPX', 'move:GOLD', 'move:DXY', 'move:US10Y', 'rise:VIX', 'rel:NDX:SPX'],
+  tech: ['move:NVDA', 'rel:NVDA:NDX', 'move:AAPL', 'move:MSFT', 'move:GOOGL', 'move:META'],
+  business: ['move:AMZN', 'move:TSLA', 'move:OIL', 'rel:TSLA:NDX', 'move:AAPL'],
+  world: ['move:OIL', 'move:GOLD', 'rise:VIX', 'move:DXY', 'rel:GOLD:SPX'],
+};
+export const CRYPTO_PROXY = ['move:BTC', 'rel:ETH:BTC', 'move:ETH', 'rel:SOL:ETH', 'move:BNB', 'move:SOL', 'rise:BTC', 'fall:ETH', 'move:XRP', 'move:DOGE'];
+
+export const specAssets = (spec) => {
+  const [k, a, b] = spec.split(':');
+  return k === 'rel' ? [a, b] : [a];
+};
+
+/** Categories to try, fewest markets today first (rotating the tie-break by day), skipping any at the cap. */
+export function rankCategories(counts, dayIndex = 0) {
+  return CATS.map((c, i) => ({ c, n: counts[c] || 0, r: (i + dayIndex) % CATS.length }))
+    .filter((x) => x.n < MAX_PER_CAT)
+    .sort((a, b) => a.n - b.n || a.r - b.r)
+    .map((x) => x.c);
+}
+export const pickCategory = (counts, dayIndex = 0) => rankCategories(counts, dayIndex)[0] || null;
+
+export const span = (s) => (s < 86400 ? `${s / 3600} hours` : `${s / 86400} day${s === 86400 ? '' : 's'}`);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const pct = (bps) => `${bps / 100}%`;
+function fmt(a, p) {
+  const u = ASSETS[a].unit;
+  const n = p >= 100 ? p.toFixed(2) : p >= 1 ? p.toFixed(3) : p.toFixed(5);
+  if (u === 'pct') return `${p.toFixed(3)}%`;
+  if (u === 'oz') return `$${p.toFixed(2)} per ounce`;
+  if (u === 'bbl') return `$${p.toFixed(2)} per barrel`;
+  if (u === 'index') return `${p.toFixed(2)} points`;
+  return `$${n}`;
+}
+function sourceNote(assets) {
+  const y = assets.some(isYahoo);
+  const c = assets.some((a) => !isYahoo(a));
+  const parts = [];
+  if (c) parts.push('crypto prices from CoinGecko, cross-checked with Coinbase where available');
+  if (y) parts.push('other prices from Yahoo Finance (single source; if the exchange is closed the last trade is used)');
+  return `Data: ${parts.join('; ')}. The keeper posts the numbers as evidence and anyone can dispute within the dispute window.`;
+}
+
+/** Build the NewMarket struct (without bond) for a spec. prices = { SYMBOL: number }. */
+export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec) {
+  const [kind, A, B] = spec.split(':');
+  const hi = horizon >= 86400 ? 1 : 0;
+  const bps = ASSETS[A].bps[hi];
+  const closeTime = BigInt(nowSec + Math.max(600, Math.floor(horizon / 4)));
+  const resolveAfter = BigInt(nowSec + horizon);
+  const base = {
+    newsSource: `Phorva AI curator | ${new Date(nowSec * 1000).toISOString().slice(0, 10)} | ${cat}/${outlet} | ${title}`.slice(0, 690),
+    asset: A, asset2: '', kind: 0, baselinePrice: BigInt(Math.round(prices[A] * 1e8)), baselinePrice2: 0n,
+    targetPrice: 0n, yesIfBelow: false, closeTime, resolveAfter,
+  };
+  const note = sourceNote(specAssets(spec));
+  const nm = ASSETS[A].name;
+  if (kind === 'fall' || kind === 'rise') {
+    const target = prices[A] * (kind === 'fall' ? 1 - bps / 10000 : 1 + bps / 10000);
+    return {
+      ...base, targetPrice: BigInt(Math.round(target * 1e8)), yesIfBelow: kind === 'fall',
+      question: `Will ${nm} ${kind} at least ${pct(bps)} within ${span(horizon)}?`,
+      resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} when created. YES if its value ${span(horizon)} later is ${kind === 'fall' ? 'below' : 'at or above'} ${fmt(A, target)}. ${note}`,
+    };
+  }
+  if (kind === 'move') {
+    return {
+      ...base, kind: 2, targetPrice: BigInt(bps),
+      question: `Will ${nm} move at least ${pct(bps)} (up or down) within ${span(horizon)}?`,
+      resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} when created. YES if its value ${span(horizon)} later differs from that by ${pct(bps)} or more in either direction (percent change of the quoted value). ${note}`,
+    };
+  }
+  const nb = ASSETS[B].name;
+  return {
+    ...base, kind: 1, asset2: B, baselinePrice2: BigInt(Math.round(prices[B] * 1e8)),
+    question: `Will ${nm} outperform ${nb} over the next ${span(horizon)}?`,
+    resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} and ${nb} was ${fmt(B, prices[B])} when created. YES if ${nm}'s percentage change over ${span(horizon)} is greater than ${nb}'s (a tie is NO). ${note}`,
+  };
+}
+
+/** The same structural checks the contract does, so a bad draft is never sent. Returns an error string or null. */
+export function validateMarket(m, nowSec) {
+  if (!m.question || !m.resolutionRule) return 'empty text';
+  if (!ASSETS[m.asset]) return 'unknown asset';
+  if (m.baselinePrice <= 0n) return 'baseline must be positive';
+  if (m.kind === 0 && m.targetPrice <= 0n) return 'threshold target must be positive';
+  if (m.kind === 1) {
+    if (!ASSETS[m.asset2]) return 'relative needs a second asset';
+    if (m.asset2 === m.asset) return 'relative needs two different assets';
+    if (m.baselinePrice2 <= 0n) return 'second baseline must be positive';
+  }
+  if (m.kind === 2 && !(m.targetPrice >= 1n && m.targetPrice <= 10000n)) return 'move size must be 1..10000 bps';
+  if (![0, 1, 2].includes(m.kind)) return 'unknown kind';
+  if (Number(m.closeTime) <= nowSec) return 'close time must be in the future';
+  if (Number(m.resolveAfter) < Number(m.closeTime) + 600) return 'measurement must be 10+ minutes after close';
+  return null;
+}
+
+// --- reading what is already on chain
+const horizonClass = (m) => (Number(m.resolveAfter) - Number(m.closeTime) >= 40000 ? H24 : H3);
+const isActive = (m) => Number(m.status) <= 4; // Open..Disputed
+const keyOf = (asset, kind, asset2, h) => `${asset}|${Number(kind)}|${asset2 || ''}|${h}`;
+export function parseCurator(m) {
+  const f = (m.newsSource || '').split(' | ');
+  if (f[0] !== 'Phorva AI curator') return null;
+  const third = f[2] || '';
+  const cat = third.includes('/') && CATS.includes(third.split('/')[0]) ? third.split('/')[0] : 'crypto'; // old format = crypto feeds
+  return { date: f[1], cat, outlet: third.split('/')[1] || third, title: f.slice(3).join(' | ') };
+}
+/** Skip a (asset, kind, second asset, horizon) that is still active, or was created in the last 12 hours. */
+export function isDuplicate(spec, horizon, markets, nowSec) {
+  const [k, A, B] = spec.split(':');
+  const kind = k === 'move' ? 2 : k === 'rel' ? 1 : 0;
+  const want = keyOf(A, kind, k === 'rel' ? B : '', horizon);
+  return markets.some((m) => {
+    if (keyOf(m.asset, m.kind, m.asset2, horizonClass(m)) !== want) return false;
+    const h = horizonClass(m);
+    const created = Number(m.resolveAfter) - h;
+    return isActive(m) || created > nowSec - 12 * 3600;
+  });
+}
+
+/**
+ * Choose at most one market to publish now. deps.headlines() -> [{ cat, outlet, title }], deps.spot(symbols) -> {SYM: price}.
+ * Returns { market, cat, title, outlet, spec, horizon } or { skip: reason }.
+ */
+export async function planMarket({ nowSec, markets, keeper, headlines, spot, maxAttempts = 16 }) {
+  const day = new Date(nowSec * 1000);
+  const today = day.toISOString().slice(0, 10);
+  const mine = markets.filter((m) => m.creator.toLowerCase() === keeper.toLowerCase()).map((m) => ({ m, p: parseCurator(m) })).filter((x) => x.p);
+  const todays = mine.filter((x) => x.p.date === today);
+  const allowed = Math.min(MAX_PER_DAY, Math.floor(day.getUTCHours() / SLOT_HOURS) + 1);
+  if (todays.length >= allowed) return { skip: `${todays.length}/${allowed} markets published so far today, waiting for the next slot` };
+  const counts = {};
+  for (const x of todays) counts[x.p.cat] = (counts[x.p.cat] || 0) + 1;
+  const dayIndex = Math.floor(nowSec / 86400);
+  const used = new Set(mine.map((x) => x.p.title));
+  const all = (await headlines()).filter((h) => !used.has(h.title));
+  const prefer = todays.length % 2 === 0 ? H3 : H24;
+  let attempts = 0;
+
+  async function tryCandidates(specs, cat, title, outlet) {
+    for (const horizon of [prefer, prefer === H3 ? H24 : H3]) {
+      for (const spec of specs) {
+        if (!specAssets(spec).every((a) => eligible(a, nowSec, horizon))) continue;
+        if (isDuplicate(spec, horizon, markets, nowSec)) continue;
+        if (attempts++ >= maxAttempts) return null;
+        const syms = specAssets(spec);
+        let prices;
+        try { prices = await spot(syms); } catch { continue; }
+        if (syms.some((s) => !(prices?.[s] > 0))) continue;
+        const market = buildMarket(spec, title, cat, outlet, horizon, prices, nowSec);
+        if (validateMarket(market, nowSec)) continue;
+        return { market, cat, title, outlet, spec, horizon };
+      }
+    }
+    return null;
+  }
+
+  const stamp = (spec) => {
+    const [, A, B] = spec.split(':');
+    return B ? `${cap(ASSETS[A].name)} vs ${ASSETS[B].name}, daily check` : `${cap(ASSETS[A].name)}, daily check`;
+  };
+  // Pass 1 keeps each category on its own kind of asset (a tech market is about a tech stock). Only when nothing is
+  // tradable right now (nights, weekends) does pass 2 allow the crypto proxy, so the day still reaches 5+ markets.
+  for (const proxy of [false, true]) {
+    for (const cat of rankCategories(counts, dayIndex)) {
+      for (const h of all.filter((x) => x.cat === cat).slice(0, 12)) {
+        const specs = draftsForHeadline(h.title, cat);
+        if (!specs.length) continue;
+        const r = await tryCandidates(specs, cat, h.title, h.outlet);
+        if (r) return r;
+      }
+      // no usable headline for this category: a clearly labelled market-watch market keeps the day moving
+      for (const spec of proxy ? CRYPTO_PROXY : WATCH[cat]) {
+        const r = await tryCandidates([spec], cat, stamp(spec), 'market-watch');
+        if (r) return r;
+      }
+    }
+  }
+  return { skip: 'no eligible market right now (all categories at the cap, closed, or duplicated)' };
+}
+
+// ------------------------------------------------------------------ network helpers
+
+async function getJson(url, headers = {}) {
+  const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': UA, ...headers }, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`${url} -> ${res.status}`);
   return res.json();
 }
 
 // Price sample closest to `ts` (unix seconds) from CoinGecko, as { price, at }.
 async function coingecko(id, ts) {
-  const d = await getJson(
-    `https://api.coingecko.com/api/v3/coins/${id}/market_chart/range?vs_currency=usd&from=${ts - 1800}&to=${ts + 1800}`,
-  );
-  const pts = (d.prices || []).map(([ms, p]) => ({ at: Math.floor(ms / 1000), price: p }));
+  const d = await getJson(`https://api.coingecko.com/api/v3/coins/${id}/market_chart/range?vs_currency=usd&from=${ts - 1800}&to=${ts + 1800}`);
+  const pts = (d.prices || []).map(([ms, p]) => ({ at: Math.floor(ms / 1000), price: p })).filter((p) => Number.isFinite(p.price) && p.price > 0);
   if (!pts.length) throw new Error('coingecko: no samples');
   return pts.sort((a, b) => Math.abs(a.at - ts) - Math.abs(b.at - ts))[0];
 }
@@ -86,243 +386,207 @@ async function coinbase(product, ts) {
   const c = rows.sort((a, b) => Math.abs(a[0] - ts) - Math.abs(b[0] - ts))[0];
   return { at: c[0], price: Number(c[4]) };
 }
+const yahooUrl = (t, q) => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?interval=1m&${q}`;
+const iso = (s) => new Date(s * 1000).toISOString().slice(0, 16) + 'Z';
 
-/** Returns { price, evidence } or throws if the data is missing / sources disagree. */
-async function priceAt(asset, ts) {
-  const feed = FEEDS[asset];
-  if (!feed) throw new Error(`unsupported asset ${asset}`);
-  const samples = [];
-  try { samples.push({ src: 'CoinGecko', ...(await coingecko(feed.cg, ts)) }); } catch (e) { console.log(`  ${e.message}`); }
-  if (feed.cb) {
-    try { samples.push({ src: 'Coinbase', ...(await coinbase(feed.cb, ts)) }); } catch (e) { console.log(`  ${e.message}`); }
+/** Returns { price, evidence } or throws if the data is missing / broken / sources disagree. */
+export async function priceAt(asset, ts) {
+  const a = ASSETS[asset];
+  if (!a) throw new Error(`unsupported asset ${asset}`);
+  if (a.yh) {
+    const d = await getJson(yahooUrl(a.yh, `period1=${ts - 4 * 86400}&period2=${ts + 180}`));
+    const s = parseYahoo(d, ts);
+    const evidence = `Yahoo Finance ${a.yh} ${s.price} @${iso(s.at)} (single source)${s.closed ? `; exchange closed at the measurement time, last trade ${iso(s.at)}` : ''}`;
+    return { price: s.price, evidence };
   }
-  const fresh = samples.filter((s) => Math.abs(s.at - ts) <= MAX_SAMPLE_AGE);
+  const samples = [];
+  try { samples.push({ src: 'CoinGecko', ...(await coingecko(a.cg, ts)) }); } catch (e) { console.log(`  ${e.message}`); }
+  if (a.cb) {
+    try { samples.push({ src: 'Coinbase', ...(await coinbase(a.cb, ts)) }); } catch (e) { console.log(`  ${e.message}`); }
+  }
+  const fresh = samples.filter((s) => Math.abs(s.at - ts) <= MAX_SAMPLE_AGE && Number.isFinite(s.price) && s.price > 0);
   if (!fresh.length) throw new Error('no sample close enough to the measurement time');
   if (fresh.length > 1) {
-    const [a, b] = [fresh[0].price, fresh[1].price];
-    if (Math.abs(a - b) / Math.min(a, b) > MAX_SOURCE_GAP) throw new Error(`sources disagree: ${a} vs ${b}`);
+    const [x, y] = [fresh[0].price, fresh[1].price];
+    if (Math.abs(x - y) / Math.min(x, y) > MAX_SOURCE_GAP) throw new Error(`sources disagree: ${x} vs ${y}`);
   }
-  const price = fresh[0].price; // CoinGecko first when present
-  const evidence = fresh.map((s) => `${s.src} ${s.price} @${s.at}`).join('; ');
-  return { price, evidence };
+  return { price: fresh[0].price, evidence: fresh.map((s) => `${s.src} ${s.price} @${s.at}`).join('; ') };
 }
 
-async function step(id) {
-  const m = await read('getMarket', [id]);
-  const now = Number((await publicClient.getBlock()).timestamp);
-  const label = `market ${id} [status ${m.status}] "${m.question.slice(0, 50)}"`;
-
-  if (m.status === S.Open && now >= Number(m.closeTime)) {
-    console.log(`${label}: closing`);
-    return send('closeMarket', [id]);
+/** Live prices for the baseline of new markets: { SYM: number }. */
+async function spot(symbols) {
+  const out = {};
+  const crypto = symbols.filter((s) => !isYahoo(s));
+  if (crypto.length) {
+    const res = await getJson(`https://api.coingecko.com/api/v3/simple/price?ids=${crypto.map((s) => ASSETS[s].cg).join(',')}&vs_currencies=usd`);
+    for (const s of crypto) out[s] = res[ASSETS[s].cg]?.usd;
   }
-  if (m.status === S.Closed) {
-    console.log(`${label}: public decrypt + finalize`);
-    const [yesH, noH] = await read('poolHandles', [id]);
-    const pub = await sdk.decryption.decryptPublicValues([yesH, noH]);
-    const pick = (h) => BigInt(pub.clearValues[Object.keys(pub.clearValues).find((k) => k.toLowerCase() === h.toLowerCase())]);
-    return send('finalizeMarket', [id, pick(yesH), pick(noH), pub.decryptionProof]);
+  for (const s of symbols.filter(isYahoo)) {
+    try { out[s] = parseYahooSpot(await getJson(yahooUrl(ASSETS[s].yh, 'range=5d'))); } catch (e) { console.log(`  spot ${s}: ${e.message}`); }
   }
-  if (m.status === S.Finalized && now >= Number(m.resolveAfter)) {
-    if (!m.asset) return console.log(`${label}: text-only market, left for manual resolution`);
-    if (account.address.toLowerCase() !== (await read('resolver')).toLowerCase()) {
-      return console.log(`${label}: this key is not the resolver, skipping`);
-    }
-    const ts = Number(m.resolveAfter);
-    const a1 = await priceAt(m.asset, ts);
-    let yes;
-    let text;
-    if (m.kind === 0) {
-      const scaled = BigInt(Math.round(a1.price * 1e8));
-      yes = m.yesIfBelow ? scaled < m.targetPrice : scaled >= m.targetPrice;
-      text = `${m.asset}=${a1.price} ${m.yesIfBelow ? 'below' : 'at/above'} ${Number(m.targetPrice) / 1e8} -> ${yes ? 'YES' : 'NO'} | ${a1.evidence}`;
-    } else if (m.kind === 1) {
-      const a2 = await priceAt(m.asset2, ts);
-      const r1 = a1.price / (Number(m.baselinePrice) / 1e8);
-      const r2 = a2.price / (Number(m.baselinePrice2) / 1e8);
-      yes = r1 > r2;
-      text = `${m.asset} ${((r1 - 1) * 100).toFixed(2)}% vs ${m.asset2} ${((r2 - 1) * 100).toFixed(2)}% -> ${yes ? 'YES' : 'NO'} | ${a1.evidence} | ${a2.evidence}`;
-    } else {
-      const move = Math.abs(a1.price / (Number(m.baselinePrice) / 1e8) - 1) * 10000;
-      yes = move >= Number(m.targetPrice);
-      text = `${m.asset} moved ${(move / 100).toFixed(2)}% (need ${Number(m.targetPrice) / 100}%) -> ${yes ? 'YES' : 'NO'} | ${a1.evidence}`;
-    }
-    console.log(`${label}: proposing ${text}`);
-    return send('proposeResult', [id, yes, text.slice(0, 690)]);
-  }
-  if (m.status === S.Proposed) {
-    const window = Number(await read('disputeWindow'));
-    if (now >= Number(m.proposedAt) + window) {
-      console.log(`${label}: dispute window over, finalizing`);
-      return send('finalizeResult', [id]);
-    }
-  }
+  return out;
 }
-
-// ------------------------------------------------------------------ curator (news -> markets)
-
-const FEEDS_RSS = ['https://www.coindesk.com/arc/outboundfeeds/rss/', 'https://cointelegraph.com/rss'];
-const SLOT_HOURS = 4; // up to 6 markets a day, spread out
-const MAX_PER_DAY = 6;
-const MIN_KEEPER_BALANCE = 0.06; // tBNB: one bond + gas
 
 async function headlines() {
   const out = [];
-  for (const url of FEEDS_RSS) {
+  await Promise.all(RSS.map(async (f) => {
     try {
-      const res = await fetch(url, { headers: { 'user-agent': 'phorva-veil-keeper' } });
-      if (!res.ok) continue;
-      const xml = await res.text();
-      for (const m of xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)) {
-        const t = m[1].replace(/&amp;/g, '&').replace(/&#8217;|&#039;/g, "'").replace(/\s+/g, ' ').trim();
-        if (t.length > 20) out.push({ title: t, source: new URL(url).hostname });
-        if (out.length > 40) break;
+      const res = await fetch(f.url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      for (const title of parseFeed(await res.text())) out.push({ cat: f.cat, outlet: f.outlet, title });
+    } catch (e) {
+      console.log(`  news feed ${f.outlet} (${f.cat}): ${e.message}`);
+    }
+  }));
+  return out;
+}
+
+// ------------------------------------------------------------------ main (only when run directly)
+
+async function main() {
+  const { createPublicClient, createWalletClient, http } = await import('viem');
+  const { privateKeyToAccount } = await import('viem/accounts');
+  const { bscTestnet: viemBsc } = await import('viem/chains');
+  const { ZamaSDK, memoryStorage } = await import('@zama-fhe/sdk');
+  const { createConfig } = await import('@zama-fhe/sdk/viem');
+  const { node } = await import('@zama-fhe/sdk/node');
+  const { bscTestnet } = await import('@zama-fhe/sdk/chains');
+
+  const here = (f) => new URL(f, import.meta.url);
+  const art = JSON.parse(readFileSync(here('../deploy/PhorvaVeil.json'), 'utf8'));
+  const deployed = JSON.parse(readFileSync(here('../deploy/bsc-testnet.veil.json'), 'utf8'));
+  const { KEEPER_KEY, RPC_URL = 'https://bsc-testnet-dataseed.bnbchain.org' } = process.env;
+  if (!KEEPER_KEY) throw new Error('KEEPER_KEY is required');
+
+  const CONTRACT = deployed.address;
+  const chain = { ...viemBsc, rpcUrls: { default: { http: [RPC_URL] } } };
+  const publicClient = createPublicClient({ chain, transport: http(RPC_URL) });
+  const account = privateKeyToAccount(KEEPER_KEY.startsWith('0x') ? KEEPER_KEY : `0x${KEEPER_KEY}`);
+  const walletClient = createWalletClient({ account, chain, transport: http(RPC_URL) });
+  const sdk = new ZamaSDK(
+    createConfig({ chains: [bscTestnet], publicClient, walletClient, storage: memoryStorage, relayers: { [bscTestnet.id]: node() } }),
+  );
+
+  const S = { Open: 0, Closed: 1, Finalized: 2, Proposed: 3, Disputed: 4, Resolved: 5, Voided: 6 };
+  const read = (fn, args = []) => publicClient.readContract({ address: CONTRACT, abi: art.abi, functionName: fn, args });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function send(functionName, args, opts = {}) {
+    const hash = await walletClient.writeContract({
+      address: CONTRACT, abi: art.abi, functionName, args, account, chain, ...(opts.value !== undefined ? { value: opts.value } : {}),
+    });
+    const r = await publicClient.waitForTransactionReceipt({ hash });
+    if (r.status !== 'success') throw new Error(`${functionName} reverted`);
+    console.log(`  ${functionName} ok (${hash})`);
+  }
+
+  async function step(id) {
+    const m = await read('getMarket', [id]);
+    const now = Number((await publicClient.getBlock()).timestamp);
+    const label = `market ${id} [status ${m.status}] "${m.question.slice(0, 50)}"`;
+
+    if (m.status === S.Open && now >= Number(m.closeTime)) {
+      console.log(`${label}: closing`);
+      return send('closeMarket', [id]);
+    }
+    if (m.status === S.Closed) {
+      console.log(`${label}: public decrypt + finalize`);
+      const [yesH, noH] = await read('poolHandles', [id]);
+      const pub = await sdk.decryption.decryptPublicValues([yesH, noH]);
+      const pick = (h) => BigInt(pub.clearValues[Object.keys(pub.clearValues).find((k) => k.toLowerCase() === h.toLowerCase())]);
+      return send('finalizeMarket', [id, pick(yesH), pick(noH), pub.decryptionProof]);
+    }
+    if (m.status === S.Finalized && now >= Number(m.resolveAfter)) {
+      if (!m.asset) return console.log(`${label}: text-only market, left for manual resolution`);
+      if (account.address.toLowerCase() !== (await read('resolver')).toLowerCase()) {
+        return console.log(`${label}: this key is not the resolver, skipping`);
       }
-    } catch (e) {
-      console.log(`  news feed ${url}: ${e.message}`);
+      const ts = Number(m.resolveAfter);
+      const a1 = await priceAt(m.asset, ts);
+      let yes;
+      let text;
+      if (m.kind === 0) {
+        const scaled = BigInt(Math.round(a1.price * 1e8));
+        yes = m.yesIfBelow ? scaled < m.targetPrice : scaled >= m.targetPrice;
+        text = `${m.asset}=${a1.price} ${m.yesIfBelow ? 'below' : 'at/above'} ${Number(m.targetPrice) / 1e8} -> ${yes ? 'YES' : 'NO'} | ${a1.evidence}`;
+      } else if (m.kind === 1) {
+        const a2 = await priceAt(m.asset2, ts);
+        const r1 = a1.price / (Number(m.baselinePrice) / 1e8);
+        const r2 = a2.price / (Number(m.baselinePrice2) / 1e8);
+        yes = r1 > r2;
+        text = `${m.asset} ${((r1 - 1) * 100).toFixed(2)}% vs ${m.asset2} ${((r2 - 1) * 100).toFixed(2)}% -> ${yes ? 'YES' : 'NO'} | ${a1.evidence} | ${a2.evidence}`;
+      } else {
+        const move = Math.abs(a1.price / (Number(m.baselinePrice) / 1e8) - 1) * 10000;
+        yes = move >= Number(m.targetPrice);
+        text = `${m.asset} moved ${(move / 100).toFixed(2)}% (need ${Number(m.targetPrice) / 100}%) -> ${yes ? 'YES' : 'NO'} | ${a1.evidence}`;
+      }
+      console.log(`${label}: proposing ${text}`);
+      return send('proposeResult', [id, yes, text.slice(0, 690)]);
+    }
+    if (m.status === S.Proposed) {
+      const window = Number(await read('disputeWindow'));
+      if (now >= Number(m.proposedAt) + window) {
+        console.log(`${label}: dispute window over, finalizing`);
+        return send('finalizeResult', [id]);
+      }
     }
   }
-  return out;
-}
 
-async function spot(symbols) {
-  const ids = symbols.map((s) => FEEDS[s].cg).join(',');
-  const res = await getJson(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`);
-  const out = {};
-  for (const s of symbols) out[s] = res[FEEDS[s].cg]?.usd;
-  return out;
-}
-
-const TOPICS = [
-  { test: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|tariff|central bank|jobs report|recession)\b/i, drafts: ['move:BTC:200', 'move:ETH:300', 'rel:ETH:BTC'] },
-  { test: /\b(etf|sec |approval|approves|approved|regulat|lawsuit|court|ban|bill)\b/i, drafts: ['rise:BTC:2', 'rise:ETH:3', 'rel:SOL:ETH'] },
-  { test: /\b(hack|exploit|breach|stolen|drained|outage|liquidat)\b/i, drafts: ['fall:ETH:3', 'fall:BTC:2', 'move:BNB:300'] },
-];
-
-function mentionedAsset(title) {
-  const t = title.toLowerCase();
-  if (/\b(bitcoin|btc)\b/.test(t)) return 'BTC';
-  if (/\b(ethereum|ether|eth)\b/.test(t)) return 'ETH';
-  if (/\b(solana|sol)\b/.test(t)) return 'SOL';
-  if (/\b(bnb|binance)\b/.test(t)) return 'BNB';
-  if (/\bxrp\b/.test(t)) return 'XRP';
-  if (/\b(doge|dogecoin)\b/.test(t)) return 'DOGE';
-  return null;
-}
-
-function pickDraft(title, n) {
-  const topic = TOPICS.find((t) => t.test.test(title));
-  let spec = topic ? topic.drafts[n % topic.drafts.length] : null;
-  if (!spec) {
-    const a = mentionedAsset(title);
-    spec = a && a !== 'BTC' ? `rel:${a}:BTC` : a ? `move:${a}:200` : 'move:BTC:200';
+  async function curate(markets) {
+    if (process.env.CURATE === 'off') return;
+    const bal = Number(await publicClient.getBalance({ address: account.address })) / 1e18;
+    if (bal < MIN_KEEPER_BALANCE) return console.log(`curator: keeper balance ${bal} tBNB is below ${MIN_KEEPER_BALANCE}, skipping`);
+    const nowSec = Number((await publicClient.getBlock()).timestamp);
+    const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot });
+    if (plan.skip) return console.log(`curator: ${plan.skip}`);
+    const { question, resolutionRule, ...rest } = plan.market;
+    console.log(`curator: publishing [${plan.cat}] "${question}" (${plan.outlet}: "${plan.title}")`);
+    return send('createMarket', [{ question, resolutionRule, ...rest }], { value: await read('BOND') });
   }
-  return spec;
-}
 
-const span = (s) => (s < 86400 ? `${s / 3600} hours` : `${s / 86400} day${s === 86400 ? '' : 's'}`);
-
-function buildMarket(spec, title, source, horizon, prices, nowSec) {
-  const [kind, A, x] = spec.split(':');
-  const closeTime = BigInt(nowSec + Math.max(600, Math.floor(horizon / 4)));
-  const resolveAfter = BigInt(nowSec + horizon);
-  const base = {
-    newsSource: `Phorva AI curator | ${new Date(nowSec * 1000).toISOString().slice(0, 10)} | ${source} | ${title}`.slice(0, 690),
-    asset: A, asset2: '', kind: 0, baselinePrice: BigInt(Math.round(prices[A] * 1e8)), baselinePrice2: 0n,
-    targetPrice: 0n, yesIfBelow: false, closeTime, resolveAfter,
-  };
-  const tail = 'The keeper reads CoinGecko, cross-checks Coinbase where it can, and posts the numbers as evidence. Anyone can dispute within the dispute window.';
-  if (kind === 'fall' || kind === 'rise') {
-    const pct = Number(x);
-    const target = prices[A] * (kind === 'fall' ? 1 - pct / 100 : 1 + pct / 100);
-    return {
-      ...base, targetPrice: BigInt(Math.round(target * 1e8)), yesIfBelow: kind === 'fall',
-      question: `Will ${NAMES[A]} ${kind} at least ${pct}% within ${span(horizon)}?`,
-      resolutionRule: `${NAMES[A]} was $${prices[A]} when created. YES if ${A}/USD ${span(horizon)} later is ${kind === 'fall' ? 'below' : 'at or above'} $${target.toFixed(2)}. ${tail}`,
-    };
-  }
-  if (kind === 'move') {
-    const bps = Number(x);
-    return {
-      ...base, kind: 2, targetPrice: BigInt(bps),
-      question: `Will ${NAMES[A]} move at least ${bps / 100}% (up or down) within ${span(horizon)}?`,
-      resolutionRule: `${NAMES[A]} was $${prices[A]} when created. YES if its price ${span(horizon)} later differs from that by ${bps / 100}% or more in either direction. ${tail}`,
-    };
-  }
-  const B = x; // rel:A:B
-  return {
-    ...base, kind: 1, asset2: B, baselinePrice2: BigInt(Math.round(prices[B] * 1e8)),
-    question: `Will ${NAMES[A]} outperform ${NAMES[B]} over the next ${span(horizon)}?`,
-    resolutionRule: `${NAMES[A]} was $${prices[A]} and ${NAMES[B]} was $${prices[B]} when created. YES if ${A}'s percentage change over ${span(horizon)} is greater than ${B}'s. ${tail}`,
-  };
-}
-
-async function curate(markets) {
-  if (process.env.CURATE === 'off') return;
-  const bal = Number(await publicClient.getBalance({ address: account.address })) / 1e18;
-  if (bal < MIN_KEEPER_BALANCE) return console.log(`curator: keeper balance ${bal} tBNB is below ${MIN_KEEPER_BALANCE}, skipping`);
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const mine = markets.filter((m) => m.creator.toLowerCase() === account.address.toLowerCase() && m.newsSource.startsWith('Phorva AI curator'));
-  const todayCount = mine.filter((m) => m.newsSource.includes(`| ${today} |`)).length;
-  const allowed = Math.min(MAX_PER_DAY, Math.floor(now.getUTCHours() / SLOT_HOURS) + 1);
-  if (todayCount >= allowed) return console.log(`curator: ${todayCount}/${allowed} markets published so far today, waiting for the next slot`);
-  const used = new Set(mine.map((m) => m.newsSource.split(' | ').slice(3).join(' | ')));
-  const fresh = (await headlines()).filter((h) => !used.has(h.title));
-  if (!fresh.length) return console.log('curator: no fresh headlines');
-  const h = fresh[0];
-  const horizon = todayCount % 2 === 0 ? 10800 : 86400; // alternate 3h and 24h markets
-  const spec = pickDraft(h.title, todayCount);
-  const [, A, B] = spec.split(':');
-  const symbols = [...new Set([A, ['rel'].includes(spec.split(':')[0]) ? B : null].filter(Boolean))];
-  const prices = await spot(symbols);
-  if (symbols.some((s) => !prices[s])) return console.log('curator: could not read live prices, skipping');
-  const nowSec = Number((await publicClient.getBlock()).timestamp);
-  const m = buildMarket(spec, h.title, h.source, horizon, prices, nowSec);
-  const { question, resolutionRule, ...rest } = m;
-  console.log(`curator: publishing "${question}" from "${h.title}"`);
-  return send('createMarket', [{ question, resolutionRule, ...rest }], { value: await read('BOND') });
-}
-
-async function housekeeping(markets) {
-  // give the curator's bonds back once markets are settled, then pull them in
-  for (let id = 0; id < markets.length; id++) {
-    const m = markets[id];
-    if (m.creator.toLowerCase() === account.address.toLowerCase() && (m.status === S.Resolved || m.status === S.Voided) && !m.bondReleased) {
-      try { await send('releaseBond', [BigInt(id)]); } catch (e) { console.log(`  releaseBond ${id}: ${e.shortMessage || e.message}`); }
+  async function housekeeping(markets) {
+    // give the curator's bonds back once markets are settled, then pull them in
+    for (let id = 0; id < markets.length; id++) {
+      const m = markets[id];
+      if (m.creator.toLowerCase() === account.address.toLowerCase() && (m.status === S.Resolved || m.status === S.Voided) && !m.bondReleased) {
+        try { await send('releaseBond', [BigInt(id)]); } catch (e) { console.log(`  releaseBond ${id}: ${e.shortMessage || e.message}`); }
+      }
     }
+    const owed = await read('pendingWithdrawals', [account.address]);
+    if (owed > 0n) { try { await send('withdraw', []); } catch (e) { console.log(`  withdraw: ${e.shortMessage || e.message}`); } }
   }
-  const owed = await read('pendingWithdrawals', [account.address]);
-  if (owed > 0n) { try { await send('withdraw', []); } catch (e) { console.log(`  withdraw: ${e.shortMessage || e.message}`); } }
-}
 
-async function runOnce() {
-  const count = Number(await read('marketCount'));
-  console.log(`keeper ${account.address} on ${CONTRACT}: ${count} markets`);
-  const bal = await publicClient.getBalance({ address: account.address });
-  console.log(`keeper gas balance: ${Number(bal) / 1e18} tBNB`);
-  for (let id = 0; id < count; id++) {
+  async function runOnce() {
+    const count = Number(await read('marketCount'));
+    console.log(`keeper ${account.address} on ${CONTRACT}: ${count} markets`);
+    const bal = await publicClient.getBalance({ address: account.address });
+    console.log(`keeper gas balance: ${Number(bal) / 1e18} tBNB`);
+    for (let id = 0; id < count; id++) {
+      try {
+        await step(BigInt(id));
+      } catch (e) {
+        console.log(`market ${id}: ${String(e.shortMessage || e.message).split('\n')[0]} (will retry next pass)`);
+        await sleep(500);
+      }
+    }
     try {
-      await step(BigInt(id));
+      const markets = await Promise.all(Array.from({ length: Number(await read('marketCount')) }, (_, i) => read('getMarket', [BigInt(i)])));
+      await housekeeping(markets);
+      await curate(markets);
     } catch (e) {
-      console.log(`market ${id}: ${String(e.shortMessage || e.message).split('\n')[0]} (will retry next pass)`);
-      await sleep(500);
+      console.log(`curator: ${String(e.shortMessage || e.message).split('\n')[0]}`);
     }
   }
-  try {
-    const markets = await Promise.all(Array.from({ length: Number(await read('marketCount')) }, (_, i) => read('getMarket', [BigInt(i)])));
-    await housekeeping(markets);
-    await curate(markets);
-  } catch (e) {
-    console.log(`curator: ${String(e.shortMessage || e.message).split('\n')[0]}`);
-  }
+
+  // LOOP_MINUTES keeps the keeper working for a whole window (one GitHub trigger covers many passes).
+  const loopMinutes = Number(process.env.LOOP_MINUTES || 0);
+  const stopAt = Date.now() + loopMinutes * 60 * 1000;
+  do {
+    await runOnce();
+    if (loopMinutes && Date.now() < stopAt) await sleep(90_000);
+  } while (loopMinutes && Date.now() < stopAt);
+  console.log('keeper run done');
 }
 
-// LOOP_MINUTES keeps the keeper working for a whole window (one GitHub trigger covers many passes).
-const loopMinutes = Number(process.env.LOOP_MINUTES || 0);
-const stopAt = Date.now() + loopMinutes * 60 * 1000;
-do {
-  await runOnce();
-  if (loopMinutes && Date.now() < stopAt) await sleep(90_000);
-} while (loopMinutes && Date.now() < stopAt);
-console.log('keeper run done');
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}

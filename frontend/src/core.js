@@ -20,7 +20,9 @@ export const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
 export const STATUS = ['Open', 'Closed', 'Finalized', 'Proposed', 'Disputed', 'Resolved', 'Voided'];
 
 export const bus = new EventTarget();
-export const pub = createPublicClient({ chain: viemBsc, transport: http(RPC) });
+// The main client groups reads made in the same moment into one multicall and polls for receipts quickly.
+export const pub = createPublicClient({ chain: viemBsc, transport: http(RPC), pollingInterval: 700, batch: { multicall: { wait: 8 } } });
+const pubPlain = createPublicClient({ chain: viemBsc, transport: http(RPC) });
 export const state = {
   account: null,
   wallet: null,
@@ -31,6 +33,7 @@ export const state = {
   isCreator: false,
   balance: null, // last decrypted balance (bigint) or null
   draft: null, // multi-send draft handed over from the assistant
+  cat: 'all', // market category tab shared by Home and Markets
 };
 
 // ---------------------------------------------------------------- formatting
@@ -161,7 +164,14 @@ function buildSession(account) {
 }
 
 /** Connect and sign in. Signing proves control of the account; it costs no gas and sends nothing on-chain. */
+function walletName() {
+  const p = provider || {};
+  const flags = ['isMetaMask', 'isTrust', 'isCoinbaseWallet', 'isOkxWallet', 'isBitKeep', 'isTokenPocket', 'isBinance'].filter((k) => p[k]);
+  return flags.join('+') || 'unknown wallet';
+}
+
 export async function connect() {
+  let step = 'start';
   hideSessionModal();
   provider = await discoverProvider();
   if (!provider) {
@@ -170,15 +180,23 @@ export async function connect() {
   }
   try {
     notify('Connecting…', 'busy');
-    const [account] = await provider.request({ method: 'eth_requestAccounts' });
+    step = 'accounts';
+    const accounts = await provider.request({ method: 'eth_requestAccounts' });
+    const first = Array.isArray(accounts) ? accounts[0] : accounts;
+    const account = typeof first === 'string' ? first : first?.address;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(account || '')) throw new Error(`wallet returned no usable address (${JSON.stringify(accounts)?.slice(0, 80)})`);
+    step = 'network';
     await ensureChain(provider);
+    step = 'signature';
     notify('Approve the sign-in message in your wallet. It is free and sends no transaction.', 'busy');
     const message = `Sign in to Phorva Veil\n\nThis proves you control ${account}.\nIt costs no gas and sends no transaction.\nTime: ${new Date().toISOString()}`;
     const hex = '0x' + Array.from(new TextEncoder().encode(message)).map((b) => b.toString(16).padStart(2, '0')).join('');
     // Wallets disagree on the parameter order, so try the common forms. A user rejection stops immediately.
-    const attempts = [[hex, account], [account, hex], [message, account]];
+    const lower = account.toLowerCase();
+    const attempts = [[hex, account], [account, hex], [message, account], [hex, lower], [lower, hex], [message, lower]];
     let signed = false;
     let lastErr;
+    const seen = [];
     for (const params of attempts) {
       try {
         await provider.request({ method: 'personal_sign', params });
@@ -186,11 +204,14 @@ export async function connect() {
         break;
       } catch (err) {
         lastErr = err;
+        seen.push(`${err?.code ?? '?'}`);
         if (err?.code === 4001 || /reject|denied|cancel/i.test(err?.message || '')) throw err;
       }
     }
-    if (!signed) throw lastErr;
+    if (!signed) { console.error('personal_sign failed', lastErr); throw new Error(`${lastErr?.message || lastErr} [signature, codes ${seen.join('/')}, ${walletName()}]`); }
+    step = 'session';
     buildSession(account);
+    prewarm();
     await loadRoles();
     touch();
     startIdleWatch();
@@ -198,13 +219,24 @@ export async function connect() {
     bus.dispatchEvent(new Event('session'));
   } catch (e) {
     state.account = null;
-    notify(`Could not sign in. ${esc(friendly(e))}`, 'err');
+    console.error('connect failed at', step, e);
+    notify(`Could not sign in (${step}). ${esc(friendly(e))}`, 'err');
   }
+}
+
+/** Load the encryption keys and decryption key pair in the background so the first action is quick. */
+function prewarm() {
+  const sdk = state.sdk;
+  setTimeout(() => {
+    if (sdk !== state.sdk) return;
+    Promise.allSettled([sdk.decryption?.warmTransportKeyPair?.(), sdk.relayer?.fetchFheEncryptionKeyBytes?.()]).catch(() => {});
+  }, 400);
 }
 
 /** Forget this wallet in the app (and ask the wallet to revoke the site's access). */
 export async function disconnect(reason = 'manual') {
   const had = !!state.account;
+  invalidate();
   state.account = null;
   state.wallet = null;
   state.sdk = null;
@@ -261,8 +293,28 @@ export async function initWallet() {
 
 // ---------------------------------------------------------------- chain access
 
-export const read = (functionName, args = []) =>
-  pub.readContract({ address: CONTRACT, abi, functionName, args });
+export const read = async (functionName, args = []) => {
+  const req = { address: CONTRACT, abi, functionName, args };
+  try {
+    return await pub.readContract(req);
+  } catch (e) {
+    // If the shared multicall contract is unreachable, read directly instead of failing.
+    if (/multicall|aggregate3|0xca11/i.test(`${e?.message} ${e?.shortMessage}`)) return pubPlain.readContract(req);
+    throw e;
+  }
+};
+
+// Short-lived cache so screens that share data (home, markets, portfolio) do not repeat the same reads.
+const cache = new Map();
+export function cached(key, ttlMs, loader) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.p;
+  const p = loader();
+  cache.set(key, { at: Date.now(), p });
+  p.catch(() => cache.delete(key));
+  return p;
+}
+export const invalidate = () => cache.clear();
 
 export function needWallet() {
   if (!state.account) throw new Error('Connect your wallet first.');
@@ -273,11 +325,13 @@ export const write = async (functionName, args, value) => {
   const base = { address: CONTRACT, abi, functionName, args, account: state.account, ...(value !== undefined ? { value } : {}) };
   // Estimate gas ourselves: encrypted calls are heavy and wallet-side estimation often fails with a vague
   // "Internal JSON-RPC error". Our estimate also surfaces the real revert reason.
-  const estimate = await pub.estimateContractGas(base);
+  // The gas estimate, the gas price and the balance check run together so the wallet prompt appears sooner.
+  const [estimate, price] = await Promise.all([pub.estimateContractGas(base), pub.getGasPrice(), gasCheck]);
   // Legacy gas pricing: BSC testnet has a flat gas price and some wallets fail on EIP-1559 fee fields.
-  const gasPrice = ((await pub.getGasPrice()) * 12n) / 10n;
+  const gasPrice = (price * 12n) / 10n;
   return state.wallet.writeContract({ ...base, chain: viemBsc, gas: (estimate * 13n) / 10n, gasPrice });
 };
+let gasCheck = null;
 
 /** Run a transaction flow with consistent progress and result messages. Returns the hash, or null on failure. */
 export async function tx(label, fn) {
@@ -286,21 +340,25 @@ export async function tx(label, fn) {
   bus.dispatchEvent(new Event('busy'));
   try {
     needWallet();
-    const gas = await pub.getBalance({ address: state.account });
-    if (gas < 1_000_000_000_000_000n) {
-      throw new Error('NO_GAS');
-    }
-    notify(`${label}: confirm in your wallet…`, 'busy');
-    const hash = await fn((msg) => notify(`${label}: ${esc(msg)}`, 'busy'));
-    notify(`${label}: waiting for the network…`, 'busy');
-    const receipt = await pub.waitForTransactionReceipt({ hash });
+    // Check for gas money while the amounts are being encrypted; write() waits for the answer.
+    gasCheck = pub.getBalance({ address: state.account }).then((b) => {
+      if (b < 1_000_000_000_000_000n) throw new Error('NO_GAS');
+    });
+    gasCheck.catch(() => {});
+    notify(`${esc(label)}: preparing…`, 'busy');
+    const hash = await fn((msg) => notify(`${esc(label)}: ${esc(msg)}`, 'busy'));
+    // Show the link the moment the wallet hands back the hash, then wait for the block.
+    notify(`${esc(label)}: submitted. ${txLink(hash)}. Waiting for the next block…`, 'busy');
+    const receipt = await pub.waitForTransactionReceipt({ hash, pollingInterval: 500 });
     if (receipt.status !== 'success') throw new Error('The transaction reverted.');
-    notify(`${esc(label)}: done. ${txLink(hash)}`, 'ok');
+    invalidate();
+    notify(`${esc(label)}: confirmed. ${txLink(hash)}`, 'ok');
     return hash;
   } catch (e) {
     notify(`${esc(label)} failed. ${esc(friendly(e))}`, 'err');
     return null;
   } finally {
+    gasCheck = null;
     state.busy = false;
     bus.dispatchEvent(new Event('busy'));
   }
@@ -349,16 +407,26 @@ export async function revealBalance() {
 
 // ---------------------------------------------------------------- the veil widget
 
+export const DOTS = '•••••';
 export const secret = (key, label = 'Encrypted') =>
-  `<span class="secret" data-key="${esc(key)}" data-state="veiled"><span class="gauze" aria-hidden="true"></span><span class="val"></span><span class="sr">${esc(label)}</span></span>`;
+  `<span class="secret" data-key="${esc(key)}" data-state="veiled"><span class="val" aria-hidden="true">${DOTS}</span><span class="sr">${esc(label)}, hidden</span></span>`;
 
 export function unveil(root, key, text, kind = '') {
-  const el = root.querySelector(`[data-key="${key}"]`);
-  if (!el) return;
-  el.dataset.state = 'clear';
-  if (kind) el.dataset.kind = kind;
-  el.querySelector('.val').textContent = text;
-  el.querySelector('.sr').textContent = '';
+  root.querySelectorAll(`[data-key="${key}"]`).forEach((el) => {
+    el.dataset.state = 'clear';
+    if (kind) el.dataset.kind = kind;
+    el.querySelector('.val').textContent = text;
+    el.querySelector('.sr').textContent = text;
+  });
+}
+
+/** Hide a revealed value again. The real value stays in memory only. */
+export function reveil(root, key) {
+  root.querySelectorAll(`[data-key="${key}"]`).forEach((el) => {
+    el.dataset.state = 'veiled';
+    el.querySelector('.val').textContent = DOTS;
+    el.querySelector('.sr').textContent = 'hidden';
+  });
 }
 
 // ---------------------------------------------------------------- public activity

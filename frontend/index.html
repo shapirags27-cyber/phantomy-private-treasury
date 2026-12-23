@@ -1,33 +1,34 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Phorva Veil</title>
-  <meta name="description" content="Confidential balances, multi-send, bounded AI-agent payments and news-impact markets. Amounts stay encrypted with Zama FHE on BNB Smart Chain testnet." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171532'/%3E%3Cpath d='M6 11c4-5 8-5 10 0s6 5 10 0' fill='none' stroke='%235A44F2' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M6 20c4-5 8-5 10 0s6 5 10 0' fill='none' stroke='%23ECEAF4' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="A confidential wallet and prediction market on BNB Smart Chain testnet. Balances, transfers and positions stay encrypted with Zama FHE." />
+  <meta name="theme-color" content="#1c1749" />
+  <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body>
-  <div class="shell">
-    <aside class="rail">
-      <a class="brand" href="#/home" aria-label="Phorva Veil home">
-        <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2B2850"/><path d="M6 11c4-5 8-5 10 0s6 5 10 0" fill="none" stroke="#8D7DFF" stroke-width="3" stroke-linecap="round"/><path d="M6 20c4-5 8-5 10 0s6 5 10 0" fill="none" stroke="#ECEAF4" stroke-width="3" stroke-linecap="round"/></svg>
-        <span>Phorva Veil</span>
-      </a>
+  <header class="appbar">
+    <div class="appbar-in">
+      <a class="brand" href="#/home" aria-label="Phorva Veil home"><span class="logo" aria-hidden="true"></span><span>Phorva Veil</span></a>
       <nav id="nav" aria-label="Sections"></nav>
-      <p class="rail-note">Testnet only. tUSD has no value and nothing here has been audited.</p>
-    </aside>
-    <div class="main">
-      <header class="top">
-        <div id="chips" class="chips"></div>
+      <button id="theme" class="icon-btn" type="button" aria-label="Switch theme"></button>
+    </div>
+  </header>
+  <div class="page">
+    <div class="statusbar">
+      <div id="chips" class="chips"></div>
+      <div class="statusbtns">
         <button id="connect" class="btn primary">Connect wallet</button>
         <button id="disconnect" class="btn quiet" hidden>Disconnect</button>
-      </header>
-      <main id="view" tabindex="-1"></main>
+      </div>
     </div>
+    <main id="view" tabindex="-1"></main>
+    <footer class="foot">Testnet beta. tUSD has no value. Amounts are encrypted; addresses and timing are public.</footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/src/main.js"></script>

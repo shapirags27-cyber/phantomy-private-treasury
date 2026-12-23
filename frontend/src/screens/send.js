@@ -5,13 +5,13 @@ const MAX = 20;
 
 export async function mount(root) {
   let rows = state.draft?.rows?.length ? state.draft.rows.map((r) => ({ ...r })) : [{ to: '', amount: '' }, { to: '', amount: '' }];
-  const fromAssistant = !!state.draft;
+  const fromAssistant = !!state.draft && state.draft.source !== 'home';
   state.draft = null;
 
   root.innerHTML = `
     ${head('Multi-send', 'Pay up to 20 people in one transaction. Each person gets a different amount, and every amount stays encrypted.')}
     <div class="stack">
-      ${fromAssistant ? '<p class="sheet" style="border-color:var(--veil)">The AI assistant filled in this draft. Check every address and amount. Nothing is sent until you approve it in your wallet.</p>' : ''}
+      ${fromAssistant ? '<p class="note">The AI assistant filled in this draft. Check every address and amount. Nothing is sent until you approve it in your wallet.</p>' : ''}
       <section class="sheet">
         <h2>Recipients</h2>
         <div class="recipients" id="rows"></div>

@@ -1,33 +1,31 @@
-import { state, esc, read, pub, tx, write, encryptPosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS } from '../core.js';
+import { state, esc, read, pub, tx, write, encryptPosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS, cached, secret, unveil, reveil } from '../core.js';
 import { head, refresh, needsWallet } from './util.js';
+import { ico, CATS, categoryOf, catChip, assetName, isCurator, isEmptyVoid, sortMarkets, splitBar } from '../ui.js';
 
-export async function loadMarkets() {
-  try {
-    const [b, w] = await Promise.all([read('BOND'), read('disputeWindow')]);
-    state.bond = b;
-    state.bondText = `${Number(b) / 1e18} tBNB`;
-    state.disputeWindow = Number(w);
-  } catch { /* defaults */ }
-  const count = Number(await read('marketCount'));
-  const ids = Array.from({ length: count }, (_, i) => BigInt(i)).reverse();
-  return Promise.all(
-    ids.map(async (id) => {
-      const m = await read('getMarket', [id]);
-      let mine = { forecast: 0, claimed: false, settled: false };
-      if (state.account) {
-        const [f, c, s] = await Promise.all([
-          read('forecastOf', [id, state.account]),
-          read('hasClaimed', [id, state.account]),
-          read('forecastSettled', [id, state.account]),
+export function loadMarkets() {
+  return cached(`markets:${state.account || ''}`, 5000, async () => {
+    // Reads made in the same moment are grouped into one network request by the client.
+    const [b, w, n] = await Promise.all([read('BOND').catch(() => null), read('disputeWindow').catch(() => null), read('marketCount')]);
+    if (b != null) {
+      state.bond = b;
+      state.bondText = `${Number(b) / 1e18} tBNB`;
+    }
+    if (w != null) state.disputeWindow = Number(w);
+    const ids = Array.from({ length: Number(n) }, (_, i) => BigInt(i)).reverse();
+    return Promise.all(
+      ids.map(async (id) => {
+        const [m, f, c, st] = await Promise.all([
+          read('getMarket', [id]),
+          state.account ? read('forecastOf', [id, state.account]) : 0,
+          state.account ? read('hasClaimed', [id, state.account]) : false,
+          state.account ? read('forecastSettled', [id, state.account]) : false,
         ]);
-        mine = { forecast: Number(f), claimed: c, settled: s };
-      }
-      return { id, m, mine };
-    }),
-  );
+        return { id, m, mine: { forecast: Number(f), claimed: c, settled: st } };
+      }),
+    );
+  });
 }
 
-const pct = (a, b) => (a + b === 0 ? 50 : Math.round((a / (a + b)) * 100));
 
 function card({ id, m, mine }) {
   const status = STATUS[Number(m.status)];
@@ -35,9 +33,6 @@ function card({ id, m, mine }) {
   const isOwner = same(state.account, state.owner);
   const now = Math.floor(Date.now() / 1000);
   const winEnd = Number(m.proposedAt) + (state.disputeWindow || 1800);
-  const f = (m.forecastYes ?? 0) + (m.forecastNo ?? 0);
-  const yes = Number(m.forecastYes);
-  const no = Number(m.forecastNo);
   let actions = '';
 
   if (status === 'Open' && !closed) {
@@ -80,57 +75,94 @@ function card({ id, m, mine }) {
     ? `<div class="kv"><span class="k">Pool totals (public after close)</span><span>YES ${esc(fmt(m.yesPoolClear))} · NO ${esc(fmt(m.noPoolClear))} tUSD</span></div>`
     : '';
   const outcome = status === 'Resolved' ? `<span class="tag hidden">Resolved ${m.yesWon ? 'YES' : 'NO'}</span>` : '';
+  const statusTag =
+    status === 'Voided'
+      ? '<span class="tag status-Voided" title="No one won or the market was cancelled; stakes are returned">Refunded</span>'
+      : `<span class="tag status-${status}">${status}</span>`;
+  const ai = isCurator(m) ? `<span class="tag ai">${ico('spark', 13)}Phorva AI curator</span>` : '';
+  const asset = m.asset ? `<span class="tag">${esc(assetName(m.asset))}${Number(m.kind) === 1 && m.asset2 ? ` vs ${esc(assetName(m.asset2))}` : ''}</span>` : '';
 
-  return `<article class="sheet market" data-id="${id}">
+  return `<article class="card market" data-id="${id}">
     <header>
-      <h3>${esc(m.question)}</h3>
-      <span><span class="tag status-${status}">${status}</span> ${outcome}</span>
+      <div>
+        <div class="badges">${catChip(m)}${asset}${ai}</div>
+        <h3>${esc(m.question)}</h3>
+      </div>
+      <span class="tags">${statusTag} ${outcome}</span>
     </header>
     <div class="facts">
       <span>#${id}</span>
       <span>${closed ? 'Trading closed' : 'Trading closes'} ${esc(when(m.closeTime))}</span>
       <span>Measured ${esc(when(m.resolveAfter))}</span>
-      <span>Created by ${esc(m.creator.slice(0, 6))}…${esc(m.creator.slice(-4))}</span>
+      <span>By ${esc(m.creator.slice(0, 6))}…${esc(m.creator.slice(-4))}</span>
     </div>
     <details><summary>How this market resolves</summary>
       <p style="margin-top:8px">${esc(m.resolutionRule)}</p>
       ${ruleHint(m)}
-      ${m.newsSource ? `<p class="hint">Triggered by: ${esc(m.newsSource)}</p>` : ''}
+      ${m.newsSource ? `<p class="hint">Triggered by: ${esc(m.newsSource.replace(/^[^|]*\|[^|]*\|[^|]*\|\s*/, ''))}</p>` : ''}
     </details>
     <div>
-      <div class="bar" aria-label="Free forecasts"><i style="width:${pct(yes, no)}%"></i><i style="width:${100 - pct(yes, no)}%"></i></div>
-      <p class="hint">Free forecasts: ${yes} YES, ${no} NO${f ? '' : ' (none yet)'}. Money positions are hidden until the market closes.</p>
+      ${splitBar(m)}
+      <p class="hint">Community forecasts are free and public. Money positions stay hidden until the market closes.</p>
     </div>
     ${pools}
     <div class="actions">${actions}</div>
     <div class="actions" style="border-top:0;padding-top:0">
       <button class="btn quiet small" data-act="mine" ${state.account ? '' : 'disabled'}>Reveal my position</button>
-      <span class="mono" data-mine></span>
+      <span class="mono" data-mine>${secret(`m${id}`, 'Your position')}</span>
     </div>
   </article>`;
 }
 
 function ruleHint(m) {
-  if (!m.asset) return '<p class="hint">Text-only market: settled by hand, with refunds if nobody settles within 7 days.</p>';
+  if (!m.asset) return '<p class="hint">Resolved by the Phorva resolver with a cited source. If nobody resolves it within 7 days everyone is refunded.</p>';
   const at = esc(when(m.resolveAfter));
   const k = Number(m.kind);
   let line;
-  if (k === 1) line = `${esc(m.asset)} beats ${esc(m.asset2)} in percentage change since creation`;
-  else if (k === 2) line = `${esc(m.asset)} moves at least ${esc(String(Number(m.targetPrice) / 100))}% from $${esc(String(Number(m.baselinePrice) / 1e8))}, up or down`;
-  else line = `${esc(m.asset)}/USD ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))}`;
-  const ai = (m.newsSource || '').startsWith('Phorva AI curator') ? ' Published by the Phorva AI curator from live news.' : '';
+  if (k === 1) line = `${esc(assetName(m.asset))} beats ${esc(assetName(m.asset2))} in percentage change since creation`;
+  else if (k === 2) line = `${esc(assetName(m.asset))} moves at least ${esc(String(Number(m.targetPrice) / 100))}% from $${esc(String(Number(m.baselinePrice) / 1e8))}, up or down`;
+  else line = `${esc(assetName(m.asset))} ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))}`;
+  const ai = isCurator(m) ? ' Published by the Phorva AI curator from live news.' : '';
   return `<p class="hint">Settled automatically from live prices: YES if ${line}, measured ${at}.${ai}</p>`;
 }
 
 export async function mount(root, alive) {
-  root.innerHTML = `${head('Markets', 'Forecast for free, or take a position where nobody can see your side or your size. Positions only become visible to you.')}
-    <div class="stack" id="list"><p class="empty">Loading markets…</p></div>${needsWallet()}`;
+  root.innerHTML = `
+    <div class="market-bar">
+      ${head('Markets', 'Forecast for free, or take a position where nobody can see your side or your size. Only you can read your positions.')}
+      <a class="btn primary" style="text-decoration:none" href="#/news">${ico('plus', 16)}Create a market</a>
+    </div>
+    <div class="tabs" id="tabs" role="group" aria-label="Category"></div>
+    <div id="list" style="margin-top:18px"><p class="empty">Loading markets…</p></div>${needsWallet()}`;
   const list = root.querySelector('#list');
   const items = await loadMarkets();
   if (!alive()) return;
-  list.innerHTML = items.length
-    ? items.map(card).join('')
-    : '<section class="sheet"><h2>No markets yet</h2><p class="lede">Markets start from news. Paste a headline on the News page and publish one. Anyone can.</p><div class="row" style="margin-top:14px"><a class="btn primary" style="text-decoration:none" href="#/news">Go to News</a></div></section>';
+
+  const drawList = () => {
+    const shown = items.filter((i) => state.cat === 'all' || categoryOf(i.m) === state.cat);
+    const quiet = shown.filter((i) => isEmptyVoid(i.m));
+    const live = sortMarkets(shown.filter((i) => !isEmptyVoid(i.m)));
+    list.innerHTML = live.length || quiet.length
+      ? `${live.length ? `<div class="market-grid">${live.map(card).join('')}</div>` : '<p class="empty">No active markets in this category yet. The Phorva AI curator posts new ones through the day, or you can create one.</p>'}
+        ${quiet.length ? `<details class="quiet-group"><summary>Closed with no trades (${quiet.length})</summary><div class="market-grid">${quiet.map(card).join('')}</div></details>` : ''}`
+      : `<section class="card"><div class="empty-box"><span class="logo"></span><h2>No markets here yet</h2><p>Markets start from news. Create one, or wait for the Phorva AI curator to post the next one.</p><a class="btn primary" style="text-decoration:none" href="#/news">Create a market</a></div></section>`;
+  };
+  const drawTabs = () => {
+    const live = items.filter((i) => !isEmptyVoid(i.m));
+    root.querySelector('#tabs').innerHTML = CATS.map(([id, label]) => {
+      const n = id === 'all' ? live.length : live.filter((i) => categoryOf(i.m) === id).length;
+      return `<button class="tab" data-cat="${id}" aria-pressed="${state.cat === id}">${esc(label)}${n ? ` · ${n}` : ''}</button>`;
+    }).join('');
+  };
+  drawTabs();
+  drawList();
+  root.querySelector('#tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    state.cat = b.dataset.cat;
+    drawTabs();
+    drawList();
+  });
 
   const byId = new Map(items.map((i) => [String(i.id), i]));
   const done = (hash) => hash && refresh();
@@ -203,12 +235,25 @@ export async function mount(root, alive) {
       case 'settle':
         return done(await tx('Score forecast', () => write('settleForecast', [id])));
       case 'mine': {
+        const key = `m${id}`;
+        const slot = art.querySelector('[data-mine]');
+        if (btn.dataset.shown === '1') {
+          reveil(slot, key);
+          btn.dataset.shown = '0';
+          btn.textContent = 'Reveal my position';
+          return;
+        }
         try {
-          notify('Approve the signature request in your wallet to decrypt.', 'busy');
-          const [y, n, t] = await read('positionOf', [id, state.account]);
-          const [yv, nv, tv] = await decryptHandles([y, n, t]);
-          notify('');
-          art.querySelector('[data-mine]').textContent = tv === 0n ? 'You have no position here.' : `YES ${fmt(yv)} · NO ${fmt(nv)} tUSD`;
+          if (btn.dataset.text === undefined) {
+            notify('Approve the signature request in your wallet to decrypt.', 'busy');
+            const [y, n, t] = await read('positionOf', [id, state.account]);
+            const [yv, nv, tv] = await decryptHandles([y, n, t]);
+            notify('');
+            btn.dataset.text = tv === 0n ? 'No position' : `YES ${fmt(yv)} · NO ${fmt(nv)} tUSD`;
+          }
+          unveil(slot, key, btn.dataset.text);
+          btn.dataset.shown = '1';
+          btn.textContent = 'Hide my position';
         } catch (err) {
           notify(esc(friendly(err)), 'err');
         }

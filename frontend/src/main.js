@@ -1,5 +1,6 @@
 import './styles.css';
 import { bus, state, connect, disconnect, initWallet, short, esc, notify, same, CONTRACT, EXPLORER } from './core.js';
+import { ico, initTheme, toggleTheme } from './ui.js';
 import * as home from './screens/home.js';
 import * as wallet from './screens/wallet.js';
 import * as send from './screens/send.js';
@@ -9,16 +10,21 @@ import * as markets from './screens/markets.js';
 import * as portfolio from './screens/portfolio.js';
 import * as profile from './screens/profile.js';
 
+// [id, label, screen, icon, shown in the top navigation]
 const routes = [
-  ['home', 'Home', home],
-  ['wallet', 'Wallet', wallet],
-  ['send', 'Multi-send', send],
-  ['agent', 'AI agent', agent],
-  ['news', 'News', news],
-  ['markets', 'Markets', markets],
-  ['portfolio', 'Portfolio', portfolio],
-  ['profile', 'Profile', profile],
+  ['home', 'Home', home, 'home', true],
+  ['wallet', 'Wallet', wallet, 'wallet', true],
+  ['send', 'Multi-send', send, 'send', true],
+  ['agent', 'AI agent', agent, 'bot', true],
+  ['markets', 'Markets', markets, 'chart', true],
+  ['portfolio', 'Portfolio', portfolio, 'pie', true],
+  ['news', 'Create a market', news, 'spark', false],
+  ['profile', 'Profile', profile, 'user', false],
 ];
+const parent = { news: 'markets' };
+
+try { document.documentElement.style.setProperty('--logo', `url("${new URL('logo-mask.png', document.baseURI).href}")`); } catch { /* cosmetic */ }
+initTheme();
 
 const view = document.getElementById('view');
 let renderToken = 0;
@@ -30,28 +36,27 @@ function currentId() {
 
 function renderNav() {
   const id = currentId();
+  const active = parent[id] || id;
   document.getElementById('nav').innerHTML = routes
-    .map(([rid, label]) => `<a href="#/${rid}" ${rid === id ? 'aria-current="page"' : ''}>${esc(label)}</a>`)
+    .filter((r) => r[4])
+    .map(([rid, label, , icon]) => `<a href="#/${rid}" ${rid === active ? 'aria-current="page"' : ''}>${ico(icon, 17)}<span>${esc(label)}</span></a>`)
     .join('');
 }
 
 function renderChips() {
   const bar = document.getElementById('chips');
-  const chips = ['<span class="chip good">BNB testnet <b>97</b></span>'];
+  const chips = [`<span class="chip good">${ico('diamond', 16)}<span>BNB Smart Chain Testnet <b>97</b></span></span>`];
   if (!state.account) {
-    chips.push('<span class="chip warn">Wallet <b>not connected</b></span>');
+    chips.push(`<span class="chip warn">${ico('wallet', 16)}<span>Wallet <b>not connected</b></span></span>`);
   } else {
-    chips.push(`<span class="chip">Wallet <b>${esc(short(state.account))}</b></span>`);
+    chips.push(`<a class="chip" href="#/profile" title="Open your profile">${ico('wallet', 16)}<b>${esc(short(state.account))}</b></a>`);
     const roles = [];
     if (same(state.account, state.owner)) roles.push('owner');
     if (same(state.account, state.resolver)) roles.push('resolver');
-    if (state.isCreator) roles.push('market creator');
-    if (roles.length) chips.push(`<span class="chip good">Role <b>${esc(roles.join(', '))}</b></span>`);
+    if (roles.length) chips.push(`<span class="chip good">${ico('shield', 16)}<span>Role <b>${esc(roles.join(', '))}</b></span></span>`);
   }
   bar.innerHTML = chips.join('');
-  const btn = document.getElementById('connect');
-  btn.textContent = state.account ? short(state.account) : 'Connect wallet';
-  btn.disabled = !!state.account;
+  document.getElementById('connect').hidden = !!state.account;
   document.getElementById('disconnect').hidden = !state.account;
 }
 
@@ -95,9 +100,11 @@ bus.addEventListener('busy', () => {
     }
   });
 });
+document.getElementById('theme').addEventListener('click', toggleTheme);
 document.getElementById('connect').addEventListener('click', connect);
 document.getElementById('disconnect').addEventListener('click', () => disconnect('manual'));
 
+initTheme();
 initWallet().finally(render);
 void CONTRACT;
 void EXPLORER;

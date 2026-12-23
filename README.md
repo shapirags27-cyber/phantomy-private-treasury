@@ -80,3 +80,7 @@ BSD-3-Clause-Clear (see `LICENSE`). Contract source headers use MIT.
 ## Production beta (public testnet)
 
 Open market creation with a refundable bond, trading that closes before the price is measured, an automated keeper (`keeper/keeper.mjs`, scheduled by `.github/workflows/keeper.yml`) that settles price markets from live data with evidence, a dispute window with owner arbitration, and a 7-day stale-market refund. See `docs/threat-model.md` for exactly what is trusted.
+
+### Curator coverage
+
+The keeper's AI curator (rule-based, not an LLM) publishes up to six markets a day across five categories: crypto, finance, tech, business and world. It reads public RSS news (CoinDesk, Cointelegraph, CNBC, MarketWatch, TechCrunch, The Verge, BBC, Al Jazeera), maps a headline to a price-verifiable market (a coin, the S&P 500, Nasdaq, gold, Brent oil, the dollar index, the 10-year yield, VIX, or a large tech stock; "will A outperform B", "will it move at least x%", "will it rise or fall x%"; 3-hour and 24-hour horizons), and picks the category with the fewest markets so far today. Stock, index and commodity markets are only opened while the exchange is open for the whole window; at nights and weekends it falls back to labelled crypto "market watch" markets. Crypto prices come from CoinGecko cross-checked with Coinbase. All other prices come from a single source, Yahoo Finance, and the keeper writes that source in the evidence of every result.

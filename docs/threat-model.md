@@ -49,3 +49,7 @@
 - **Dispute window.** Anyone can dispute a proposal by locking a bond. The owner arbitrates: a correct disputer gets the bond back, a wrong one forfeits it.
 - **Safety net.** If nothing settles 7 days after measurement, anyone can void the market and all stakes are refunded.
 - **Remaining trust.** The keeper and the owner. The keeper key holds gas only. No decentralized oracle, no audit, tUSD has no value, and there is no real-money trading.
+
+## Curator coverage and price sources
+
+Non-crypto markets (indices, gold, oil, the dollar index, yields, VIX, large tech stocks) are priced from a single source, Yahoo Finance, with no second-source cross-check. A wrong or manipulated Yahoo value could therefore produce a wrong proposal. The proposal always carries its evidence, there is a dispute window, the owner can arbitrate, and anyone can void a stale market after 7 days, but this is a stated trust assumption (together with the keeper and the owner). Crypto prices keep the two-source check (CoinGecko vs Coinbase within 1%). The curator's headline-to-market mapping is plain rules over public RSS feeds; it cannot decide outcomes, only propose questions.
