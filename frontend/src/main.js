@@ -8,6 +8,7 @@ import * as wallet from './screens/wallet.js';
 import * as send from './screens/send.js';
 import * as agent from './screens/agent.js';
 import * as news from './screens/news.js';
+import * as feed from './screens/feed.js';
 import * as markets from './screens/markets.js';
 import * as portfolio from './screens/portfolio.js';
 import * as profile from './screens/profile.js';
@@ -16,6 +17,7 @@ import * as profile from './screens/profile.js';
 const routes = [
   ['home', 'Wallet', home, 'wallet', true],
   ['predict', 'Predict', predict, 'trend', true],
+  ['feed', 'News', feed, 'news', true],
   ['agent', 'AI agent', agent, 'bot', true],
   ['activity', 'Activity', activity, 'clock', true],
   ['wallet', 'Send', wallet, 'up', false],
@@ -71,6 +73,7 @@ function quickActions() {
     ${row('coin', 'Claim 1,000 test funds', 'Free tUSD, once a day', { data: 'data-q="claim"' })}
     ${row('up', 'Send privately', 'One recipient, amount encrypted', { href: '#/wallet', data: 'data-close' })}
     ${row('send', 'Multi-send', 'Pay several people at once', { href: '#/send', data: 'data-close' })}
+    ${row('news', 'Read the news', 'Live headlines in crypto, stocks, tech, world', { href: '#/feed', data: 'data-close' })}
     ${row('trend', 'Make a prediction', 'Forecast for free or take a hidden position', { href: '#/predict', data: 'data-close' })}
     ${row('spark', 'Create a market', 'Turn a headline into a live market', { href: '#/news', data: 'data-close' })}
   </div>`, 'Quick actions');
@@ -85,6 +88,7 @@ function menu() {
   const dark = document.documentElement.dataset.theme === 'dark';
   const body = openDrawer(`<h2>Menu</h2><div class="qa-list">
     ${row('user', 'Profile', 'Your markets, bonds and roles', { href: '#/profile', data: 'data-close' })}
+    ${row('news', 'News', 'Live headlines by topic', { href: '#/feed', data: 'data-close' })}
     ${row('pie', 'Portfolio', 'Everything you hold, hidden until you reveal it', { href: '#/portfolio', data: 'data-close' })}
     ${row('spark', 'Create a market', 'Turn a headline into a live market', { href: '#/news', data: 'data-close' })}
     ${row('send', 'Multi-send', 'Pay several people at once', { href: '#/send', data: 'data-close' })}

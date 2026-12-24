@@ -481,3 +481,15 @@ body.noscroll { overflow: hidden; }
 .qa-t small { color: var(--ink-soft); font-size: 13px; }
 .qa.danger .qa-ico { background: var(--bad-tint); color: var(--bad); }
 @media (prefers-reduced-motion: no-preference) { .drawer { animation: up 0.18s ease-out; } @keyframes up { from { transform: translateY(24px); opacity: 0; } } }
+
+/* ---- news feed */
+.nlist { display: flex; flex-direction: column; gap: 0; margin-top: 8px; }
+.nrow { border-top: 1px solid var(--line); padding: 12px 2px; display: flex; flex-direction: column; gap: 8px; }
+.nrow:first-child { border-top: 0; }
+.nlink { display: grid; gap: 6px; text-decoration: none; color: var(--ink); min-width: 0; justify-items: start; }
+.nlink .nt { font-size: 15px; line-height: 1.35; font-weight: 650; overflow-wrap: anywhere; }
+.nlink .ns { font-size: 13px; color: var(--ink-soft); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nlink .nm { color: var(--ink-soft); font-size: 12px; }
+.nlink:hover .nt { text-decoration: underline; }
+.nmk { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--primary); text-decoration: none; padding: 4px 0; }
+.phead h1 { margin: 0 0 4px; font-size: 24px; }

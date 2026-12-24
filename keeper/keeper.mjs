@@ -118,6 +118,25 @@ export const RSS = [
   { cat: 'world', outlet: 'aljazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml' },
 ];
 
+/** Feeds for the public news page (headlines only, shown as links). */
+export const NEWS_FEEDS = [
+  { cat: 'crypto', source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
+  { cat: 'crypto', source: 'Cointelegraph', url: 'https://cointelegraph.com/rss' },
+  { cat: 'crypto', source: 'Decrypt', url: 'https://decrypt.co/feed' },
+  { cat: 'crypto', source: 'The Block', url: 'https://www.theblock.co/rss.xml' },
+  { cat: 'finance', source: 'CNBC', url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html' },
+  { cat: 'finance', source: 'MarketWatch', url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories' },
+  { cat: 'finance', source: 'Yahoo Finance', url: 'https://finance.yahoo.com/news/rssindex' },
+  { cat: 'tech', source: 'TechCrunch', url: 'https://techcrunch.com/feed/' },
+  { cat: 'tech', source: 'The Verge', url: 'https://www.theverge.com/rss/index.xml' },
+  { cat: 'tech', source: 'Ars Technica', url: 'https://feeds.arstechnica.com/arstechnica/index' },
+  { cat: 'business', source: 'BBC Business', url: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
+  { cat: 'business', source: 'CNBC Business', url: 'https://www.cnbc.com/id/10001147/device/rss/rss.html' },
+  { cat: 'world', source: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
+  { cat: 'world', source: 'Al Jazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml' },
+  { cat: 'world', source: 'NPR World', url: 'https://feeds.npr.org/1004/rss.xml' },
+];
+
 const decode = (s) =>
   s
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
@@ -135,6 +154,53 @@ export function parseFeed(xml, limit = 25) {
     if (out.length >= limit) break;
   }
   return out;
+}
+
+const plain = (s) => decode(decode(String(s || '')).replace(/<[^>]*>/g, ' ')).replace(/<[^>]*>/g, ' ').replace(/[<>\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+const tagOf = (blk, name) => { const m = blk.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i')); return m ? m[1] : ''; };
+const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+
+/** Full items (title, link, date, summary) from RSS or Atom. Everything is plain text; links are http(s) only. */
+export function parseNews(xml, { cat, source }, nowSec = Math.floor(Date.now() / 1000)) {
+  const out = [];
+  for (const m of String(xml).matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi)) {
+    const blk = m[0];
+    const title = clip(plain(tagOf(blk, 'title')), 180);
+    let link = decode(tagOf(blk, 'link').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')).trim();
+    if (!link) { const h = blk.match(/<link[^>]*\shref=["']([^"']+)["']/i); if (h) link = decode(h[1]).trim(); }
+    if (!/^https?:\/\/[^\s<>"']+$/i.test(link) || link.length > 500) continue;
+    const dateRaw = decode(tagOf(blk, 'pubDate') || tagOf(blk, 'published') || tagOf(blk, 'updated') || tagOf(blk, 'dc:date'));
+    const ts = Math.floor(Date.parse(dateRaw) / 1000);
+    if (!title || title.length < 8 || !Number.isFinite(ts)) continue;
+    if (ts < nowSec - 48 * 3600 || ts > nowSec + 600) continue;
+    out.push({ cat, title, link, source, ts, summary: clip(plain(tagOf(blk, 'description') || tagOf(blk, 'summary')), 200) });
+  }
+  return out;
+}
+
+const normTitle = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Merge, dedupe, cap (20 per category, 100 overall), newest first. */
+export function buildNews(items, nowSec = Math.floor(Date.now() / 1000)) {
+  const seenT = new Set(), seenL = new Set(), per = {};
+  const out = [];
+  for (const it of [...items].sort((a, b) => b.ts - a.ts)) {
+    const nt = normTitle(it.title), nl = it.link.replace(/[?#].*$/, '');
+    if (seenT.has(nt) || seenL.has(nl)) continue;
+    if ((per[it.cat] = (per[it.cat] || 0) + 1) > 20) continue;
+    seenT.add(nt); seenL.add(nl);
+    out.push(it);
+    if (out.length >= 100) break;
+  }
+  return out.length ? { updated: nowSec, items: out } : null;
+}
+
+export async function fetchNews({ get = async (url) => { const r = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) }); if (!r.ok) throw new Error(`status ${r.status}`); return r.text(); }, nowSec = Math.floor(Date.now() / 1000), log = console.log } = {}) {
+  const all = [];
+  await Promise.all(NEWS_FEEDS.map(async (f) => {
+    try { all.push(...parseNews(await get(f.url), f, nowSec)); } catch (e) { log(`  news page: ${f.source}: ${String(e.message).split('\n')[0]}`); }
+  }));
+  return buildNews(all, nowSec);
 }
 
 // Topic rules: headline -> specs. Spec = kind:A[:B], kind in rise|fall|move|rel. {CO} = the company named in the headline.
@@ -480,20 +546,22 @@ export async function buildBoard({ get = getJson, nowSec = Math.floor(Date.now()
 export const scrub = (text, token) => (token ? String(text).split(token).join('***') : String(text));
 
 /** The git commands that publish the board. Pure, so tests can inspect them. */
-export function pushCommands(repo, token) {
+export function pushCommands(repo, token, files = ['prices.json']) {
   return [
     ['init', '-q', '-b', 'data'],
-    ['add', 'prices.json'],
+    ['add', ...files],
     ['-c', 'user.name=phorva-keeper', '-c', 'user.email=keeper@users.noreply.github.com', 'commit', '-q', '-m', 'price board'],
     ['push', '-q', '--force', `https://x-access-token:${token}@github.com/${repo}.git`, 'HEAD:refs/heads/data'],
   ];
 }
 
 /** Force-push prices.json to the `data` branch from a throwaway repo. Never throws; never logs the token. */
-export async function publishBoard(board, { env = process.env, run = promisify(execFile), log = console.log } = {}) {
+export async function publishBoard(board, { env = process.env, run = promisify(execFile), log = console.log, news = null } = {}) {
   if (!board) return false;
   const file = env.PRICES_FILE;
   if (file) { try { writeFileSync(file, JSON.stringify(board)); } catch (e) { log(`  board: could not write ${file}: ${e.message}`); } }
+  const nfile = env.NEWS_FILE;
+  if (nfile && news) { try { writeFileSync(nfile, JSON.stringify(news)); } catch (e) { log(`  news: could not write ${nfile}: ${e.message}`); } }
   const token = env.GITHUB_TOKEN;
   const repo = env.GITHUB_REPOSITORY;
   if (!token || !repo || env.PUBLISH_PRICES === 'off') return false;
@@ -501,10 +569,12 @@ export async function publishBoard(board, { env = process.env, run = promisify(e
   try {
     dir = await mkdtemp(join(tmpdir(), 'pv-board-'));
     await writeFile(join(dir, 'prices.json'), JSON.stringify(board));
-    for (const args of pushCommands(repo, token)) {
+    const files = ['prices.json'];
+    if (news) { await writeFile(join(dir, 'news.json'), JSON.stringify(news)); files.push('news.json'); }
+    for (const args of pushCommands(repo, token, files)) {
       await run('git', args, { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
     }
-    log(`  price board published (${Object.keys(board.prices).length} assets)`);
+    log(`  price board published (${Object.keys(board.prices).length} assets${news ? `, ${news.items.length} headlines` : ''})`);
     return true;
   } catch (e) {
     log(`  price board not published: ${scrub(String(e.stderr || e.message).split('\n')[0], token)}`);
@@ -599,11 +669,21 @@ async function main() {
 
   const warned = new Set();
   let lastBoard = 0;
+  let lastNews = null;
+  let lastNewsAt = 0;
   async function maybePublishBoard() {
     const every = Number(process.env.PRICE_PUBLISH_MIN || 4) * 60_000;
     if (Date.now() - lastBoard < every) return;
     lastBoard = Date.now();
-    try { await publishBoard(await buildBoard()); } catch (e) { console.log(`  price board: ${String(e.message).split('\n')[0]}`); }
+    try {
+      const newsEvery = Number(process.env.NEWS_PUBLISH_MIN || 10) * 60_000;
+      if (!lastNews || Date.now() - lastNewsAt >= newsEvery) {
+        lastNewsAt = Date.now();
+        const fresh = await fetchNews().catch(() => null);
+        if (fresh) lastNews = fresh; // never replace good news with nothing
+      }
+      await publishBoard(await buildBoard(), { news: lastNews });
+    } catch (e) { console.log(`  price board: ${String(e.message).split('\n')[0]}`); }
   }
 
   async function step(id) {

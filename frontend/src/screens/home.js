@@ -3,6 +3,7 @@ import { refresh } from './util.js';
 import { ico, avatar, openDrawer, closeDrawer } from '../ui.js';
 import { loadMarkets } from './markets.js';
 import { rowHtml } from './activity.js';
+import { loadNews, newsRow } from './feed.js';
 
 const dismissed = () => { try { return localStorage.getItem('pv-promo') === '1'; } catch { return false; } };
 
@@ -45,6 +46,9 @@ export async function mount(root, alive) {
 
     <h2 class="sec">Predictions <a href="#/predict">See all ${ico('arrow', 14)}</a></h2>
     <div class="list" id="positions"><p class="empty">${on ? 'Loading…' : 'Connect your wallet to see your predictions.'}</p></div>
+
+    <h2 class="sec">Latest news <a href="#/feed">See all ${ico('arrow', 14)}</a></h2>
+    <div class="nlist" id="homeNews"><p class="empty">Loading…</p></div>
 
     <h2 class="sec">Recent activity <a href="#/activity">See all ${ico('arrow', 14)}</a></h2>
     <div class="alist" id="feed"><p class="empty">Loading…</p></div>
@@ -125,6 +129,10 @@ export async function mount(root, alive) {
       box.innerHTML = rows.map(({ m }) => `<a class="trow" href="#/predict">${avatar(m)}<span class="tn"><b class="clamp1">${esc(m.question)}</b><small>${mine.length ? 'Your position is hidden' : 'Open now'}</small></span><span class="tv"><b>•••••</b></span></a>`).join('');
     })
     .catch(() => { if (alive()) $('#positions').innerHTML = '<p class="empty">Markets could not load from the public RPC. Reload to retry.</p>'; });
+
+  loadNews()
+    .then((d) => { if (alive()) $('#homeNews').innerHTML = d.items.length ? d.items.slice(0, 4).map((i) => newsRow(i, { compact: true })).join('') : '<p class="empty">No headlines yet.</p>'; })
+    .catch(() => { if (alive()) $('#homeNews').innerHTML = '<p class="empty">Headlines are not available right now.</p>'; });
 
   try {
     const feed = (await loadActivity(8)).slice(0, 4);

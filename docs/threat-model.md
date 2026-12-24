@@ -58,3 +58,5 @@ Non-crypto markets (indices, gold, oil, the dollar index, yields, VIX, large tec
 - The board on the `data` branch is written only by the keeper's workflow token and is a convenience for the site; a stale or wrong board cannot settle a market by itself.
 - Browser-created RELATIVE and MOVE markets carry a creator-supplied baseline. The keeper compares it with the price at the estimated creation time and refuses to propose a result if it is off by more than 2.5% (crypto) or 3% (other assets). Such a market is refunded through `voidStale` after 7 days. Threshold markets need no baseline.
 - Non-crypto prices still come from one source (Yahoo Finance); creation time is estimated from the market's close and resolve times.
+
+**News page.** `news.json` is third-party RSS content. The keeper strips HTML, limits lengths, accepts only http(s) links and drops old or future-dated items; the site renders it as plain text and outbound links only. News headlines are never used to decide any market outcome (resolution uses prices only).

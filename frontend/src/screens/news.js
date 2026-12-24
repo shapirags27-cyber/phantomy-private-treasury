@@ -166,6 +166,14 @@ export async function mount(root) {
     </div>`;
 
   const win = root.querySelector('#window');
+  // opened from the news page: #/news?c=crypto&h=<headline>
+  try {
+    const qs = new URLSearchParams((location.hash.split('?')[1] || ''));
+    const h = (qs.get('h') || '').slice(0, 240);
+    const c = qs.get('c');
+    if (c && SETS[c]) cat = c;
+    if (h) root.querySelector('#headline').value = h;
+  } catch { /* ignore */ }
   const drawTopic = () => {
     root.querySelector('#catpick').innerHTML = CATS.filter(([id]) => id !== 'all')
       .map(([id, label]) => `<button class="tab" data-c="${id}" aria-pressed="${cat === id}">${esc(label)}</button>`).join('');

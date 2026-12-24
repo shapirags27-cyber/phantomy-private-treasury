@@ -87,3 +87,5 @@ The keeper's AI curator (rule-based, not an LLM) publishes up to six markets a d
 
 ### Price board and baseline checks
 The keeper publishes a live price board (crypto, indices, gold, oil, big tech stocks) to the `data` branch as `prices.json`, at most about 10 minutes stale. The site reads it for the baseline price of new markets, because browsers cannot call Yahoo. Before the keeper proposes a result for a market someone else created, it re-checks that market's baseline against the real price at creation time and skips it if the two differ by more than 2.5% (crypto) or 3% (everything else).
+
+The same push also writes `news.json`: live headlines (crypto, finance, tech, business, world) from public RSS feeds, refreshed every 10 minutes, newest 20 per category. They are sanitized to plain text and the site shows them only as links to the original outlet.
