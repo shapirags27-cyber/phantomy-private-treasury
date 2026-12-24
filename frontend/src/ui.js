@@ -21,6 +21,19 @@ const P = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  dots: '<circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2Z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  recv: '<path d="M18 6 6.5 17.5"/><path d="M6.5 8v9.5H16"/>',
+  up: '<path d="M6 18 17.5 6.5"/><path d="M8 6.5h9.5V16"/>',
+  coin: '<circle cx="12" cy="12" r="9"/><path d="M14.8 9.2c-.5-1-1.6-1.5-2.8-1.5-1.6 0-2.8.8-2.8 2 0 3 5.8 1.4 5.8 4.3 0 1.2-1.3 2-3 2-1.3 0-2.4-.6-3-1.6M12 6v1.7M12 16.3V18"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 };
 export const ico = (name, size = 18) =>
   `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
@@ -98,7 +111,7 @@ let theme = 'light';
 export function initTheme() {
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* storage can be blocked */ }
-  theme = saved || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  theme = saved || 'dark';
   apply();
 }
 function apply() {
@@ -115,3 +128,64 @@ export function toggleTheme() {
   apply();
 }
 export const refreshThemeButton = apply;
+
+
+// ---------------------------------------------------------------- feed pieces
+export const left = (ts) => {
+  const s = Number(ts) - Math.floor(Date.now() / 1000);
+  if (s <= 0) return 'ended';
+  if (s < 3600) return `${Math.max(1, Math.ceil(s / 60))} min`;
+  if (s < 86400) return `${Math.round(s / 3600)} h`;
+  return `${Math.round(s / 86400)} d`;
+};
+
+/** Three-quarter ring with the community YES share inside, like a gauge. */
+export function gauge(m) {
+  const { total, pct } = splitPct(m);
+  const R = 19;
+  const C = 2 * Math.PI * R;
+  const arc = C * 0.75;
+  const val = total ? (arc * pct) / 100 : 0;
+  return `<div class="gauge" role="img" aria-label="${total ? `${pct}% of forecasts say yes` : 'No forecasts yet'}">
+    <svg viewBox="0 0 48 48" width="52" height="52" aria-hidden="true">
+      <circle cx="24" cy="24" r="${R}" fill="none" stroke="var(--gauge-track)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${arc} ${C}" transform="rotate(135 24 24)"/>
+      <circle cx="24" cy="24" r="${R}" fill="none" stroke="var(--yes-ink)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${val} ${C}" transform="rotate(135 24 24)" ${total ? '' : 'opacity="0"'}/>
+    </svg>
+    <b>${total ? `${pct}%` : '–'}</b><small>${total ? 'chance' : 'no votes'}</small>
+  </div>`;
+}
+
+/** Round badge for a market: the asset ticker, or a globe for questions with no price. */
+export const avatar = (m) =>
+  `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(String(m.asset).slice(0, 4)) : ico('globe', 20)}</span>`;
+
+// ---------------------------------------------------------------- bottom sheet / modal
+let drawer = null;
+let onKey = null;
+export function closeDrawer() {
+  if (!drawer) return;
+  drawer.remove();
+  drawer = null;
+  document.body.classList.remove('noscroll');
+  if (onKey) document.removeEventListener('keydown', onKey);
+  onKey = null;
+}
+export function openDrawer(html, title = 'Details') {
+  closeDrawer();
+  drawer = document.createElement('div');
+  drawer.className = 'drawer-wrap';
+  drawer.innerHTML = `<div class="drawer-bg" data-close></div>
+    <section class="drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="grab" aria-hidden="true"></div>
+      <button class="icon-btn drawer-x" data-close type="button" aria-label="Close">${ico('x', 18)}</button>
+      <div class="drawer-body">${html}</div>
+    </section>`;
+  document.body.appendChild(drawer);
+  document.body.classList.add('noscroll');
+  drawer.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) closeDrawer();
+  });
+  onKey = (e) => { if (e.key === 'Escape') closeDrawer(); };
+  document.addEventListener('keydown', onKey);
+  return drawer.querySelector('.drawer-body');
+}

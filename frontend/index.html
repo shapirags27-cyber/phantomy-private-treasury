@@ -12,24 +12,24 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body>
-  <header class="appbar">
-    <div class="appbar-in">
-      <a class="brand" href="#/home" aria-label="Phorva Veil home"><span class="logo" aria-hidden="true"></span><span>Phorva Veil</span></a>
-      <nav id="nav" aria-label="Sections"></nav>
-      <button id="theme" class="icon-btn" type="button" aria-label="Switch theme"></button>
+  <header class="topbar">
+    <div class="topbar-in">
+      <a class="brand" href="#/home" aria-label="Phorva Veil home"><span class="logo" aria-hidden="true"></span><span class="brand-name">Phorva Veil</span></a>
+      <button id="acct" class="acct" type="button" hidden></button>
+      <nav id="nav" class="desk-nav" aria-label="Sections"></nav>
+      <div class="top-actions">
+        <button id="connect" class="btn primary small" type="button">Connect wallet</button>
+        <a id="searchBtn" class="icon-btn" href="#/predict?search" aria-label="Search markets"></a>
+        <a id="bell" class="icon-btn" href="#/activity" aria-label="Activity"></a>
+        <button id="menuBtn" class="icon-btn" type="button" aria-label="Menu"></button>
+      </div>
     </div>
   </header>
   <div class="page">
-    <div class="statusbar">
-      <div id="chips" class="chips"></div>
-      <div class="statusbtns">
-        <button id="connect" class="btn primary">Connect wallet</button>
-        <button id="disconnect" class="btn quiet" hidden>Disconnect</button>
-      </div>
-    </div>
     <main id="view" tabindex="-1"></main>
     <footer class="foot">Testnet beta. tUSD has no value. Amounts are encrypted; addresses and timing are public.</footer>
   </div>
+  <div id="dock" class="dock"></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/src/main.js"></script>
 </body>

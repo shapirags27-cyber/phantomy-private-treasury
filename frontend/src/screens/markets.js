@@ -1,5 +1,5 @@
 import { state, esc, read, pub, tx, write, encryptPosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS, cached, secret, unveil, reveil } from '../core.js';
-import { head, refresh, needsWallet } from './util.js';
+import { refresh } from './util.js';
 import { ico, CATS, categoryOf, catChip, assetName, isCurator, isEmptyVoid, sortMarkets, splitBar } from '../ui.js';
 
 export function loadMarkets() {
@@ -27,7 +27,7 @@ export function loadMarkets() {
 }
 
 
-function card({ id, m, mine }) {
+export function detailHtml({ id, m, mine }) {
   const status = STATUS[Number(m.status)];
   const closed = Number(m.closeTime) <= Math.floor(Date.now() / 1000);
   const isOwner = same(state.account, state.owner);
@@ -126,48 +126,9 @@ function ruleHint(m) {
   return `<p class="hint">Settled automatically from live prices: YES if ${line}, measured ${at}.${ai}</p>`;
 }
 
-export async function mount(root, alive) {
-  root.innerHTML = `
-    <div class="market-bar">
-      ${head('Markets', 'Forecast for free, or take a position where nobody can see your side or your size. Only you can read your positions.')}
-      <a class="btn primary" style="text-decoration:none" href="#/news">${ico('plus', 16)}Create a market</a>
-    </div>
-    <div class="tabs" id="tabs" role="group" aria-label="Category"></div>
-    <div id="list" style="margin-top:18px"><p class="empty">Loading markets…</p></div>${needsWallet()}`;
-  const list = root.querySelector('#list');
-  const items = await loadMarkets();
-  if (!alive()) return;
-
-  const drawList = () => {
-    const shown = items.filter((i) => state.cat === 'all' || categoryOf(i.m) === state.cat);
-    const quiet = shown.filter((i) => isEmptyVoid(i.m));
-    const live = sortMarkets(shown.filter((i) => !isEmptyVoid(i.m)));
-    list.innerHTML = live.length || quiet.length
-      ? `${live.length ? `<div class="market-grid">${live.map(card).join('')}</div>` : '<p class="empty">No active markets in this category yet. The Phorva AI curator posts new ones through the day, or you can create one.</p>'}
-        ${quiet.length ? `<details class="quiet-group"><summary>Closed with no trades (${quiet.length})</summary><div class="market-grid">${quiet.map(card).join('')}</div></details>` : ''}`
-      : `<section class="card"><div class="empty-box"><span class="logo"></span><h2>No markets here yet</h2><p>Markets start from news. Create one, or wait for the Phorva AI curator to post the next one.</p><a class="btn primary" style="text-decoration:none" href="#/news">Create a market</a></div></section>`;
-  };
-  const drawTabs = () => {
-    const live = items.filter((i) => !isEmptyVoid(i.m));
-    root.querySelector('#tabs').innerHTML = CATS.map(([id, label]) => {
-      const n = id === 'all' ? live.length : live.filter((i) => categoryOf(i.m) === id).length;
-      return `<button class="tab" data-cat="${id}" aria-pressed="${state.cat === id}">${esc(label)}${n ? ` · ${n}` : ''}</button>`;
-    }).join('');
-  };
-  drawTabs();
-  drawList();
-  root.querySelector('#tabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cat]');
-    if (!b) return;
-    state.cat = b.dataset.cat;
-    drawTabs();
-    drawList();
-  });
-
-  const byId = new Map(items.map((i) => [String(i.id), i]));
+export function wireActions(container, byId) {
   const done = (hash) => hash && refresh();
-
-  list.addEventListener('click', async (e) => {
+  container.addEventListener('click', async (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
     const art = btn.closest('article');
@@ -263,4 +224,9 @@ export async function mount(root, alive) {
     void item;
     void pub;
   });
+}
+
+// The market list now lives on the Predict screen.
+export async function mount() {
+  location.hash = '#/predict';
 }

@@ -479,7 +479,10 @@ export async function loadActivity(limit = 12) {
   const logs = await pub.getLogs({ address: CONTRACT, fromBlock: latest - 4900n, toBlock: latest });
   const events = parseEventLogs({ abi, logs, strict: false });
   return events
-    .map((ev) => ({ text: describe(ev), hash: ev.transactionHash, age: ago(latest - ev.blockNumber) }))
+    .map((ev) => ({
+      text: describe(ev), hash: ev.transactionHash, age: ago(latest - ev.blockNumber), name: ev.eventName, block: Number(ev.blockNumber),
+      mine: !!state.account && Object.values(ev.args || {}).some((v) => typeof v === 'string' && v.toLowerCase() === state.account.toLowerCase()),
+    }))
     .filter((x) => x.text)
     .slice(-limit)
     .reverse();
