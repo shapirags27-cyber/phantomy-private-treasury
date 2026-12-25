@@ -1,5 +1,5 @@
 // Phorva Veil: shared wallet, Zama SDK, transaction and formatting helpers.
-import { createPublicClient, createWalletClient, custom, http, isAddress, parseEventLogs } from 'viem';
+import { createPublicClient, createWalletClient, custom, fallback, http, isAddress, parseEventLogs } from 'viem';
 import { bscTestnet as viemBsc } from 'viem/chains';
 import { ZamaSDK, memoryStorage } from '@zama-fhe/sdk';
 import { createConfig } from '@zama-fhe/sdk/viem';
@@ -21,7 +21,14 @@ export const STATUS = ['Open', 'Closed', 'Finalized', 'Proposed', 'Disputed', 'R
 
 export const bus = new EventTarget();
 // The main client groups reads made in the same moment into one multicall and polls for receipts quickly.
-export const pub = createPublicClient({ chain: viemBsc, transport: http(RPC), pollingInterval: 700, batch: { multicall: { wait: 8 } } });
+// If the main public node is busy or limits a request, the next one answers instead.
+const BACKUP_RPCS = ['https://bsc-testnet-rpc.publicnode.com', 'https://data-seed-prebsc-1-s1.bnbchain.org:8545'];
+export const pub = createPublicClient({
+  chain: viemBsc,
+  transport: fallback([http(RPC), ...BACKUP_RPCS.map((u) => http(u))], { retryCount: 1 }),
+  pollingInterval: 300,
+  batch: { multicall: { wait: 8 } },
+});
 const pubPlain = createPublicClient({ chain: viemBsc, transport: http(RPC) });
 export const state = {
   account: null,
@@ -517,9 +524,26 @@ function describe(ev) {
   }
 }
 
+// Public nodes often cap how many blocks one log request may cover. Try one request; if refused, ask in small pieces
+// and keep whatever answers, so Activity shows something instead of an error.
+async function recentLogs(latest, span = 4900n) {
+  const from = latest > span ? latest - span : 0n;
+  try {
+    return await pub.getLogs({ address: CONTRACT, fromBlock: from, toBlock: latest });
+  } catch (first) {
+    const step = 800n;
+    const jobs = [];
+    for (let s = from; s <= latest; s += step) jobs.push(pub.getLogs({ address: CONTRACT, fromBlock: s, toBlock: s + step - 1n > latest ? latest : s + step - 1n }));
+    const results = await Promise.allSettled(jobs);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    if (!ok.length) throw first;
+    return ok.flatMap((r) => r.value).sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex);
+  }
+}
+
 export async function loadActivity(limit = 12) {
   const latest = await pub.getBlockNumber();
-  const logs = await pub.getLogs({ address: CONTRACT, fromBlock: latest - 4900n, toBlock: latest });
+  const logs = await recentLogs(latest);
   const events = parseEventLogs({ abi, logs, strict: false });
   return events
     .map((ev) => ({
