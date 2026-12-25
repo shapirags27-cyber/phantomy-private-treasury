@@ -495,3 +495,8 @@ body.noscroll { overflow: hidden; }
 .phead h1 { margin: 0 0 4px; font-size: 24px; }
 
 .nm .hot{color:var(--accent,#7c5cff);font-weight:700}
+
+.toast { display: flex; align-items: flex-start; gap: 10px; }
+.toast .tmsg { flex: 1; min-width: 0; }
+.toast .tx-close { flex: none; background: transparent; border: 0; color: inherit; font: 700 20px/1 inherit; padding: 0 2px; cursor: pointer; opacity: 0.85; }
+.toast .tx-close:focus-visible { outline: 2px solid #fff; border-radius: 4px; }

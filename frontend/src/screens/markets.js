@@ -1,4 +1,4 @@
-import { state, esc, read, pub, tx, write, encryptPosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS, cached, secret, unveil, reveil } from '../core.js';
+import { state, esc, read, pub, tx, write, encryptPosition, preparePosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS, cached, secret, unveil, reveil } from '../core.js';
 import { refresh } from './util.js';
 import { ico, CATS, categoryOf, catChip, assetName, isCurator, isEmptyVoid, sortMarkets, splitBar } from '../ui.js';
 
@@ -128,6 +128,24 @@ function ruleHint(m) {
 
 export function wireActions(container, byId) {
   const done = (hash) => hash && refresh();
+  // Start encrypting as soon as a side and amount are chosen (after a short pause in typing).
+  let warmTimer = 0;
+  const warm = (art) => {
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      try {
+        const side = art.querySelector('[data-side][aria-pressed="true"]')?.dataset.side;
+        const amt = art.querySelector('[data-amt]');
+        if (!side || !amt?.value) return;
+        const amount = parseAmount(amt.value);
+        if (amount > 0n && (state.balance == null || amount <= state.balance)) preparePosition(side === 'yes', amount);
+      } catch { /* not a valid amount yet */ }
+    }, 600);
+  };
+  container.addEventListener('input', (e) => {
+    const art = e.target.closest?.('article');
+    if (art && e.target.matches?.('[data-amt]')) warm(art);
+  });
   container.addEventListener('click', async (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
@@ -139,6 +157,7 @@ export function wireActions(container, byId) {
     // side toggle
     if (btn.dataset.side) {
       art.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      warm(art);
       return;
     }
     switch (btn.dataset.act) {

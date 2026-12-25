@@ -71,13 +71,21 @@ export function when(ts) {
 
 // ---------------------------------------------------------------- notices
 
+let toastTimer = 0;
 export function notify(html, kind = '') {
   const el = document.getElementById('toast');
   if (!el) return;
+  clearTimeout(toastTimer);
   el.className = `toast ${kind}`;
-  el.innerHTML = html;
+  // Working messages stay until the job ends; finished ones can be dismissed and clear themselves.
+  el.innerHTML = html ? `<span class="tmsg">${html}</span>${kind === 'busy' ? '' : '<button type="button" class="tx-close" aria-label="Dismiss">\u00d7</button>'}` : '';
   el.hidden = !html;
+  if (html && kind === 'ok') toastTimer = setTimeout(() => { el.hidden = true; }, 7000);
+  if (html && kind === 'err') toastTimer = setTimeout(() => { el.hidden = true; }, 20000);
 }
+document.getElementById('toast')?.addEventListener('click', (e) => {
+  if (e.target.closest('.tx-close')) e.currentTarget.hidden = true;
+});
 export const txLink = (hash) =>
   `<a target="_blank" rel="noreferrer noopener" href="${EXPLORER}/tx/${esc(hash)}">View transaction</a>`;
 
@@ -241,6 +249,7 @@ export async function disconnect(reason = 'manual') {
   state.wallet = null;
   state.sdk = null;
   state.balance = null;
+  prepared.clear();
   try {
     if (reason !== 'wallet') await provider?.request?.({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] });
   } catch { /* not supported by every wallet */ }
@@ -385,7 +394,11 @@ export async function encryptAmounts(values) {
   return { handles: [...encryptedValues], proof: inputProof };
 }
 
-export async function encryptPosition(isYes, amount) {
+// The side and amount are encrypted while the person is still typing, so the wallet prompt can open the moment they press
+// the button. Each prepared proof is used once, and only for exactly these values.
+const prepared = new Map();
+const posKey = (isYes, amount) => `${state.account}|${CONTRACT}|${isYes}|${amount}`;
+async function encryptPositionNow(isYes, amount) {
   needWallet();
   const { encryptedValues, inputProof } = await state.sdk.encrypt({
     values: [
@@ -396,6 +409,25 @@ export async function encryptPosition(isYes, amount) {
     userAddress: state.account,
   });
   return [encryptedValues[0], encryptedValues[1], inputProof];
+}
+export function preparePosition(isYes, amount) {
+  if (!state.account || !state.sdk || !(amount > 0n)) return;
+  const key = posKey(isYes, amount);
+  if (prepared.has(key)) return;
+  if (prepared.size >= 3) prepared.delete(prepared.keys().next().value);
+  const p = encryptPositionNow(isYes, amount);
+  prepared.set(key, p);
+  p.catch(() => prepared.delete(key));
+}
+export async function encryptPosition(isYes, amount) {
+  needWallet();
+  const key = posKey(isYes, amount);
+  const hit = prepared.get(key);
+  prepared.delete(key);
+  if (hit) {
+    try { return await hit; } catch { /* fall through and encrypt again */ }
+  }
+  return encryptPositionNow(isYes, amount);
 }
 
 /** Decrypt several handles with a single wallet signature. Uninitialised (zero) handles read as 0. */
