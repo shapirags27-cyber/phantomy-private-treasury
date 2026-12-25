@@ -320,13 +320,24 @@ export function needWallet() {
   if (!state.account) throw new Error('Connect your wallet first.');
 }
 
+// Gas needed per kind of call, remembered after the first success. Repeat actions skip the slow estimate round trip.
+const gasMemo = new Map();
+const memoKey = (fn, args) => `${fn}:${Array.isArray(args?.[0]) ? args[0].length : ''}`;
+
 export const write = async (functionName, args, value) => {
   needWallet();
   const base = { address: CONTRACT, abi, functionName, args, account: state.account, ...(value !== undefined ? { value } : {}) };
-  // Estimate gas ourselves: encrypted calls are heavy and wallet-side estimation often fails with a vague
-  // "Internal JSON-RPC error". Our estimate also surfaces the real revert reason.
-  // The gas estimate, the gas price and the balance check run together so the wallet prompt appears sooner.
-  const [estimate, price] = await Promise.all([pub.estimateContractGas(base), pub.getGasPrice(), gasCheck]);
+  const key = memoKey(functionName, args);
+  const known = gasMemo.get(key);
+  // First time: estimate ourselves, because encrypted calls are heavy, wallet-side estimation often fails with a vague
+  // "Internal JSON-RPC error", and our estimate surfaces the real revert reason.
+  // Next times: reuse the remembered amount (with margin) and refresh it in the background, so the wallet prompt
+  // appears one network round trip sooner. Unused gas is refunded, so a bigger limit costs nothing extra.
+  const estimating = known ? null : pub.estimateContractGas(base);
+  const refresh = known ? pub.estimateContractGas(base).then((e) => gasMemo.set(key, e)).catch(() => {}) : null;
+  void refresh;
+  const [estimate, price] = await Promise.all([estimating ?? Promise.resolve((known * 11n) / 10n), pub.getGasPrice(), gasCheck]);
+  if (!known) gasMemo.set(key, estimate);
   // Legacy gas pricing: BSC testnet has a flat gas price and some wallets fail on EIP-1559 fee fields.
   const gasPrice = (price * 12n) / 10n;
   return state.wallet.writeContract({ ...base, chain: viemBsc, gas: (estimate * 13n) / 10n, gasPrice });
@@ -349,7 +360,7 @@ export async function tx(label, fn) {
     const hash = await fn((msg) => notify(`${esc(label)}: ${esc(msg)}`, 'busy'));
     // Show the link the moment the wallet hands back the hash, then wait for the block.
     notify(`${esc(label)}: submitted. ${txLink(hash)}. Waiting for the next block…`, 'busy');
-    const receipt = await pub.waitForTransactionReceipt({ hash, pollingInterval: 500 });
+    const receipt = await pub.waitForTransactionReceipt({ hash, pollingInterval: 250 });
     if (receipt.status !== 'success') throw new Error('The transaction reverted.');
     invalidate();
     notify(`${esc(label)}: confirmed. ${txLink(hash)}`, 'ok');
