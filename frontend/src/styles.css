@@ -493,3 +493,5 @@ body.noscroll { overflow: hidden; }
 .nlink:hover .nt { text-decoration: underline; }
 .nmk { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--primary); text-decoration: none; padding: 4px 0; }
 .phead h1 { margin: 0 0 4px; font-size: 24px; }
+
+.nm .hot{color:var(--accent,#7c5cff);font-weight:700}

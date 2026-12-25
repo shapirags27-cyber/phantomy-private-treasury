@@ -5,7 +5,7 @@ const NEWS = 'https://raw.githubusercontent.com/shapirags27-cyber/phantomy-priva
 const MAX_AGE = 3 * 3600; // older than this = the board is late
 const KNOWN = new Set(CATS.map(([id]) => id).filter((id) => id !== 'all'));
 const LABEL = { ...CAT_LABEL, finance: 'Stocks' };
-const TABS = CATS.map(([id, l]) => [id, LABEL[id] || l]);
+const TABS = [['trending', 'Trending'], ...CATS.map(([id, l]) => [id, LABEL[id] || l])];
 
 const ago = (ts) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts));
@@ -21,10 +21,13 @@ export function cleanItems(json) {
     const link = String(it?.link || '');
     const title = String(it?.title || '').slice(0, 200);
     if (!/^https?:\/\//i.test(link) || !title || !KNOWN.has(it?.cat) || !Number.isFinite(Number(it?.ts))) continue;
-    out.push({ cat: it.cat, title, link, source: String(it.source || '').slice(0, 40), ts: Number(it.ts), summary: String(it.summary || '').slice(0, 200) });
+    out.push({ hot: Math.min(9, Math.max(1, Math.floor(Number(it.hot)) || 1)), cat: it.cat, title, link, source: String(it.source || '').slice(0, 40), ts: Number(it.ts), summary: String(it.summary || '').slice(0, 200) });
   }
   return out.sort((a, b) => b.ts - a.ts);
 }
+
+/** Stories several outlets cover first, then newest. */
+export const byTrend = (items) => [...items].sort((a, b) => b.hot - a.hot || b.ts - a.ts);
 
 export async function loadNews() {
   const res = await fetch(`${NEWS}?t=${Date.now()}`, { cache: 'no-store' });
@@ -38,13 +41,13 @@ export const newsRow = (it, { compact = false } = {}) => `<article class="nrow">
     <span class="cat cat-${esc(it.cat)}">${esc(LABEL[it.cat] || it.cat)}</span>
     <b class="nt">${esc(it.title)}</b>
     ${!compact && it.summary ? `<span class="ns">${esc(it.summary)}</span>` : ''}
-    <small class="nm">${esc(it.source)} · ${esc(ago(it.ts))}</small>
+    <small class="nm">${esc(it.source)} · ${esc(ago(it.ts))}${it.hot > 1 ? ` · <b class="hot">Covered by ${it.hot} outlets</b>` : ''}</small>
   </a>
   ${compact ? '' : `<a class="nmk" href="#/news?c=${esc(it.cat)}&h=${encodeURIComponent(it.title)}" aria-label="Make a market from this headline">${ico('spark', 15)}<span>Make a market</span></a>`}
 </article>`;
 
 export async function mount(root, alive) {
-  let cat = 'all';
+  let cat = 'trending';
   let data = null;
   root.innerHTML = `<div class="narrow wh">
     <header class="phead"><h1>News</h1><p class="lede">Live headlines from public news sites. Tap one to read it at the source, or turn it into a prediction market.</p></header>
@@ -57,7 +60,8 @@ export async function mount(root, alive) {
   const draw = () => {
     tabs.innerHTML = TABS.map(([id, l]) => `<button class="tab" data-c="${id}" aria-pressed="${cat === id}">${esc(l)}</button>`).join('');
     if (!data) return;
-    const rows = data.items.filter((i) => cat === 'all' || i.cat === cat).slice(0, 40);
+    const pool = data.items.filter((i) => cat === 'trending' || cat === 'all' || i.cat === cat);
+    const rows = (cat === 'all' ? pool : byTrend(pool)).slice(0, 40);
     list.innerHTML = rows.length ? rows.map((i) => newsRow(i)).join('') : '<p class="empty">No headlines in this topic right now.</p>';
     const late = data.updated && Date.now() / 1000 - data.updated > MAX_AGE;
     root.querySelector('#nfoot').textContent = `Headlines come from CoinDesk, Cointelegraph, CNBC, MarketWatch, TechCrunch, BBC, Al Jazeera and others, and refresh about every 10 minutes${late ? ' (the feed is running late right now)' : ''}. They are links only: Phorva does not write or check them, and they never decide a market result.`;

@@ -180,11 +180,64 @@ export function parseNews(xml, { cat, source }, nowSec = Math.floor(Date.now() /
 
 const normTitle = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+// ---- Sorting the news: drop lifestyle/advice/sports, put each story in the right topic, rank what several outlets cover.
+const JUNK = /\b(secret santa|moneyist|co-?workers?|conversation starters|horoscopes?|recipes?|crosswords?|wordle|gift guide|gift ideas|today only|deal alert|on sale|\d+ ?(?:%|percent) off|cricket|t20|premier league|champions league|nba|nfl|nhl|mlb|world cup|tennis|golf|formula 1|\bf1\b|oscars?|grammys?|box office|celebrity|royal family|animal oddballs|netflix (?:series|docuseries)|reality tv)\b/i;
+const ADVICE = /(?:^|[\s‘'"“])(?:do i|am i|should i|how do i|can i|would i|is it ok(?:ay)? to)\b|^[‘'"“]?(?:i|i['’]m|i['’]ve|my|we|our)\s/i;
+const KEYWORDS = {
+  crypto: /\b(bitcoin|btc|ethereum|ether|eth|crypto\w*|stablecoins?|tokens?|tokeniz\w*|blockchain|solana|xrp|binance|bnb|defi|altcoins?|memecoins?|nft|wallets?|exchange hack|etfs?)\b/i,
+  finance: /\b(stocks?|stock market|wall street|s&p|nasdaq|dow|share prices?|fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|treasur(?:y|ies)|yields?|bonds?|earnings|ipo|investors?|analysts?|gold|silver|oil prices?|crude|brent|dollar|currency|markets?|portfolio|dividends?|etf)\b/i,
+  tech: /\b(tech|technology|ai|a\.i\.|openai|anthropic|chatgpt|chips?|semiconductors?|nvidia|software|apps?|iphone|android|google|microsoft|apple|meta|startups?|cyber\w*|hack\w*|robots?|robotics|quantum|data centers?|cloud|smartphones?|gadgets?|spacex|nasa|spacewalk|games?|gaming|roblox|privacy|astronauts?|satellites?|rockets?|space station)\b/i,
+  business: /\b(companies|company|bank|banks|retail\w*|jobs|layoffs?|job cuts|merger|acquisition|acquires?|economy|economic|consumer|supply chain|tariffs?|trade|airlines?|carmaker|automaker|factory|exports?|imports?|ceo|profits?|revenue|bankrupt\w*|buybacks?|ban(?:ned)? on sale|sales? (?:banned))\b/i,
+  world: /\b(war|ceasefire|truce|president|prime minister|election|military|army|troops|ukraine|russia|gaza|israel|iran|china|sudan|syria|iraq|lebanon|cuba|venezuela|un|nato|protests?|storms?|floods?|earthquake|explosion|killed|attack|sanctions?|diplomat\w*|summit|government)\b/i,
+};
+const CAT_ORDER = ['crypto', 'finance', 'tech', 'business', 'world'];
+
+/** Returns the item with the right topic, or null if it should not be shown. */
+export function classify(it) {
+  const title = it.title || '';
+  const flat = (x) => String(x || '').replace(/west bank/gi, 'westbank');
+  const text = flat(`${title} ${it.summary || ''}`);
+  if (JUNK.test(title)) return null;
+  if ((it.cat === 'finance' || it.cat === 'business') && ADVICE.test(title)) return null;
+  const score = {};
+  for (const c of CAT_ORDER) score[c] = (text.match(new RegExp(KEYWORDS[c].source, 'gi')) || []).length + (new RegExp(KEYWORDS[c].source, 'i').test(flat(title)) ? 1 : 0);
+  // a crypto word anywhere in a crypto-feed headline keeps it crypto; otherwise the best keyword match wins, ties go to the feed's own topic
+  let cat = it.cat;
+  const best = CAT_ORDER.reduce((a, c) => (score[c] > score[a] ? c : a), it.cat);
+  if (score[best] > score[it.cat]) cat = best;
+  if (score[cat] === 0 && it.cat !== 'world') return null; // no signal at all in a topic feed = off-topic filler
+  if (it.cat === 'crypto' && score.crypto === 0 && cat === 'crypto') return null;
+  if (cat === 'world' && it.cat !== 'world' && score.world < 2) return null;
+  return cat === it.cat ? it : { ...it, cat };
+}
+
+const STOP = new Set('about after again against amid being could every first from have into more most over says said than that their there these they this those under what when where which while will with would your year years news live update how why who new now just still back make makes made take takes'.split(' '));
+const tokens = (t) => new Set(normTitle(t).split(' ').filter((w) => w.length >= 4 && !STOP.has(w)));
+
+/** hot = number of different outlets that cover the same story (1 = only one outlet). Trending = hot first, then newest. */
+export function rankTrending(items, nowSec = Math.floor(Date.now() / 1000)) {
+  const tk = items.map((i) => tokens(i.title));
+  return items.map((it, i) => {
+    const outlets = new Set([it.source]);
+    for (let j = 0; j < items.length; j++) {
+      if (j === i || items[j].source === it.source) continue;
+      let shared = 0;
+      for (const w of tk[i]) if (tk[j].has(w)) shared++;
+      if (shared >= 3 || (shared >= 2 && shared / Math.min(tk[i].size, tk[j].size) >= 0.5)) outlets.add(items[j].source);
+    }
+    const hot = outlets.size;
+    const ageH = Math.max(0, (nowSec - it.ts) / 3600);
+    return { ...it, hot, _s: hot * 10 + Math.max(0, 6 - ageH / 2) };
+  });
+}
+
 /** Merge, dedupe, cap (20 per category, 100 overall), newest first. */
 export function buildNews(items, nowSec = Math.floor(Date.now() / 1000)) {
   const seenT = new Set(), seenL = new Set(), per = {};
   const out = [];
-  for (const it of [...items].sort((a, b) => b.ts - a.ts)) {
+  for (const it0 of [...items].sort((a, b) => b.ts - a.ts)) {
+    const it = classify(it0);
+    if (!it) continue;
     const nt = normTitle(it.title), nl = it.link.replace(/[?#].*$/, '');
     if (seenT.has(nt) || seenL.has(nl)) continue;
     if ((per[it.cat] = (per[it.cat] || 0) + 1) > 20) continue;
@@ -192,7 +245,8 @@ export function buildNews(items, nowSec = Math.floor(Date.now() / 1000)) {
     out.push(it);
     if (out.length >= 100) break;
   }
-  return out.length ? { updated: nowSec, items: out } : null;
+  const ranked = rankTrending(out, nowSec).map(({ _s, ...r }) => r);
+  return ranked.length ? { updated: nowSec, items: ranked } : null;
 }
 
 export async function fetchNews({ get = async (url) => { const r = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) }); if (!r.ok) throw new Error(`status ${r.status}`); return r.text(); }, nowSec = Math.floor(Date.now() / 1000), log = console.log } = {}) {
@@ -616,12 +670,19 @@ export async function baselineCheck(m, keeper, lookup) {
 }
 
 async function headlines() {
+  // same cleaned, re-sorted news as the public page, stories covered by several outlets first
+  try {
+    const n = await fetchNews();
+    if (n?.items?.length) {
+      return [...n.items].sort((a, b) => b.hot - a.hot || b.ts - a.ts).map((i) => ({ cat: i.cat, outlet: i.source, title: i.title }));
+    }
+  } catch (e) { console.log(`  news for curator: ${e.message}`); }
   const out = [];
   await Promise.all(RSS.map(async (f) => {
     try {
       const res = await fetch(f.url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8_000) });
       if (!res.ok) throw new Error(`status ${res.status}`);
-      for (const title of parseFeed(await res.text())) out.push({ cat: f.cat, outlet: f.outlet, title });
+      for (const title of parseFeed(await res.text())) { const c = classify({ cat: f.cat, title }); if (c) out.push({ cat: c.cat, outlet: f.outlet, title }); }
     } catch (e) {
       console.log(`  news feed ${f.outlet} (${f.cat}): ${e.message}`);
     }

@@ -3,7 +3,7 @@ import { refresh } from './util.js';
 import { ico, avatar, openDrawer, closeDrawer } from '../ui.js';
 import { loadMarkets } from './markets.js';
 import { rowHtml } from './activity.js';
-import { loadNews, newsRow } from './feed.js';
+import { loadNews, newsRow, byTrend } from './feed.js';
 
 const dismissed = () => { try { return localStorage.getItem('pv-promo') === '1'; } catch { return false; } };
 
@@ -131,7 +131,7 @@ export async function mount(root, alive) {
     .catch(() => { if (alive()) $('#positions').innerHTML = '<p class="empty">Markets could not load from the public RPC. Reload to retry.</p>'; });
 
   loadNews()
-    .then((d) => { if (alive()) $('#homeNews').innerHTML = d.items.length ? d.items.slice(0, 4).map((i) => newsRow(i, { compact: true })).join('') : '<p class="empty">No headlines yet.</p>'; })
+    .then((d) => { if (alive()) $('#homeNews').innerHTML = d.items.length ? byTrend(d.items).slice(0, 4).map((i) => newsRow(i, { compact: true })).join('') : '<p class="empty">No headlines yet.</p>'; })
     .catch(() => { if (alive()) $('#homeNews').innerHTML = '<p class="empty">Headlines are not available right now.</p>'; });
 
   try {
