@@ -4,7 +4,7 @@ import { ico, CATS, CAT_LABEL, assetName } from '../ui.js';
 
 // The keeper publishes live prices for every asset on the `data` branch (about every 4 minutes).
 const BOARD = 'https://raw.githubusercontent.com/shapirags27-cyber/phantomy-private-treasury/data/prices.json';
-const CG = { BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', BNB: 'binancecoin' };
+const CG = { BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', BNB: 'binancecoin', XRP: 'ripple', DOGE: 'dogecoin', ADA: 'cardano', AVAX: 'avalanche-2', LINK: 'chainlink', DOT: 'polkadot', SUI: 'sui', LTC: 'litecoin', NEAR: 'near' };
 const BOARD_MAX_AGE = 15 * 60;
 
 // Horizon = when the result is measured. Trading closes earlier (a quarter of the horizon, at least 10 minutes).
@@ -16,14 +16,14 @@ const WINDOWS = [
 const span = (s) => (s < 3600 ? `${s / 60} minutes` : s < 86400 ? `${s / 3600} hours` : `${s / 86400} day${s === 86400 ? '' : 's'}`);
 
 const SETS = {
-  crypto: ['BTC', 'ETH', 'SOL', 'BNB'],
+  crypto: ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR'],
   finance: ['SPX', 'NDX', 'GOLD', 'OIL', 'DXY', 'US10Y', 'VIX'],
   tech: ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'TSLA', 'NDX'],
   business: ['SPX', 'NDX', 'OIL', 'GOLD', 'AAPL', 'MSFT', 'AMZN', 'TSLA', 'NVDA'],
   world: ['OIL', 'GOLD', 'DXY', 'US10Y', 'SPX', 'VIX'],
 };
 // Priced all week almost around the clock. Everything else follows US stock hours.
-const NEAR_24H = ['BTC', 'ETH', 'SOL', 'BNB', 'GOLD', 'OIL', 'DXY', 'US10Y'];
+const NEAR_24H = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR', 'GOLD', 'OIL', 'DXY', 'US10Y'];
 const COMPANY = [
   [/nvidia|nvda/i, 'NVDA'], [/apple|iphone/i, 'AAPL'], [/microsoft|openai/i, 'MSFT'], [/google|alphabet|gemini/i, 'GOOGL'],
   [/amazon|aws/i, 'AMZN'], [/\bmeta\b|facebook|instagram/i, 'META'], [/tesla|musk/i, 'TSLA'],

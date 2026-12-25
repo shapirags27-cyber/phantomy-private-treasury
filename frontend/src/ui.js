@@ -49,11 +49,12 @@ export const CATS = [
   ['world', 'World'],
 ];
 export const CAT_LABEL = Object.fromEntries(CATS);
-const CRYPTO = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE'];
+const CRYPTO = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR', 'SHIB', 'BONK'];
 const FINANCE = ['SPX', 'NDX', 'GOLD', 'OIL', 'DXY', 'US10Y', 'VIX'];
 const TECH = ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'TSLA'];
 const NAMES = {
   BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', BNB: 'BNB', XRP: 'XRP', DOGE: 'Dogecoin',
+  ADA: 'Cardano', AVAX: 'Avalanche', LINK: 'Chainlink', DOT: 'Polkadot', SUI: 'Sui', LTC: 'Litecoin', NEAR: 'NEAR', SHIB: 'Shiba Inu', BONK: 'Bonk',
   NVDA: 'Nvidia', AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet', AMZN: 'Amazon', META: 'Meta', TSLA: 'Tesla',
   SPX: 'S&P 500', NDX: 'Nasdaq', GOLD: 'Gold', OIL: 'Brent oil', DXY: 'US dollar index', US10Y: 'US 10y yield', VIX: 'VIX',
 };
