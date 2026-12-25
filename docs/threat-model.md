@@ -43,7 +43,7 @@
 
 ## Production beta (v2) resolution and market creation
 
-- **Anyone can create a market** by locking a 0.02 tBNB bond. The bond returns when the market resolves or is voided without fault; the owner can slash it for spam or unresolvable markets. Question and rule text are length-limited.
+- **Anyone can create a market** by locking a 0.005 tBNB bond. The bond returns when the market resolves or is voided without fault; the owner can slash it for spam or unresolvable markets. Question and rule text are length-limited.
 - **Trading closes before measurement.** `resolveAfter` must be at least 10 minutes after `closeTime`, and the UI closes trading at a quarter of the horizon, so nobody trades after the answer is visible.
 - **Automated resolver (keeper).** Machine-resolvable markets carry `asset`, `targetPrice` and `yesIfBelow` on-chain. The keeper reads the live price from CoinGecko, cross-checks Coinbase (skips if they differ by more than 1% or the sample is stale), and proposes the result with its evidence. The rule is deterministic: there is no free-form AI judgment on money outcomes.
 - **Dispute window.** Anyone can dispute a proposal by locking a bond. The owner arbitrates: a correct disputer gets the bond back, a wrong one forfeits it.

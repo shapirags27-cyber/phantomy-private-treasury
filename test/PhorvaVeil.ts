@@ -5,7 +5,7 @@ import { network } from 'hardhat';
 
 const U = 1_000_000n; // 1 tUSD = 1e6 base units
 const STATUS = { Open: 0, Closed: 1, Finalized: 2, Proposed: 3, Disputed: 4, Resolved: 5, Voided: 6 } as const;
-const BOND = 20_000_000_000_000_000n; // 0.02 tBNB
+const BOND = 5_000_000_000_000_000n; // 0.005 tBNB
 
 void describe('PhorvaVeil', async function () {
   const connection = await network.create();

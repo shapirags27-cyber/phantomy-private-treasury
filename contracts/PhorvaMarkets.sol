@@ -85,7 +85,7 @@ abstract contract PhorvaMarkets is PhorvaLedger {
     uint64 internal constant MAX_RATIO_BPS = 10_000_000;
     uint64 internal constant BPS = 10_000;
 
-    uint256 public constant BOND = 0.02 ether; // tBNB, refundable creator bond and dispute bond
+    uint256 public constant BOND = 0.005 ether; // tBNB, refundable creator bond and dispute bond
     uint64 public constant MIN_GAP = 10 minutes; // minimum time between trading close and measurement
     uint64 public constant STALE_AFTER = 7 days; // unresolved this long after measurement => anyone can void
     uint256 public constant MAX_QUESTION = 280;

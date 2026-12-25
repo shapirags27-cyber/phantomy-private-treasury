@@ -113,7 +113,7 @@ export const MAX_PER_DAY = 6;
 export const MAX_PER_CAT = 2;
 export const H3 = 10800;
 export const H24 = 86400;
-const MIN_KEEPER_BALANCE = 0.06; // tBNB: one bond + gas
+const MIN_KEEPER_BALANCE = 0.03; // tBNB: a few bonds (0.005 each) + gas
 
 export const RSS = [
   { cat: 'crypto', outlet: 'coindesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
