@@ -113,6 +113,7 @@ export const MAX_PER_DAY = 6;
 export const MAX_PER_CAT = 2;
 export const H3 = 10800;
 export const H24 = 86400;
+export const H72 = 259200;
 const MIN_KEEPER_BALANCE = 0.03; // tBNB: a few bonds (0.005 each) + gas
 
 export const RSS = [
@@ -282,19 +283,34 @@ export const company = (title) => COMPANIES.find(([, re]) => re.test(title))?.[0
 export const mentionedCrypto = (title) => CRYPTO_WORDS.find(([, re]) => re.test(title))?.[0] || null;
 
 const TOPICS = [
-  { test: /\b(earnings|quarterly results|revenue|profit|ipo|merger|acquisition|acquire|layoffs?|job cuts)\b/i, drafts: ['move:{CO}', 'rel:{CO}:NDX', 'fall:{CO}'] },
-  { test: /\b(nvidia|nvda|chips?|semiconductors?|\bAI\b|artificial intelligence|data centers?)\b/i, drafts: ['rel:NVDA:NDX', 'move:NVDA', 'move:NDX'] },
-  { test: /\b(oil|opec|crude|brent|iran|israel|gaza|russia|ukraine|war|sanctions?|shipping|red sea|strait|missile|ceasefire)\b/i, drafts: ['move:OIL', 'rise:OIL', 'rise:GOLD', 'rel:GOLD:SPX'] },
-  { test: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|central bank|jobs report|unemployment|payrolls?|recession|gdp)\b/i, drafts: ['move:SPX', 'move:GOLD', 'rel:BTC:SPX', 'move:US10Y', 'move:BTC'] },
-  { test: /\b(tariffs?|trade war|trade deal|trade talks|china|export controls?)\b/i, drafts: ['fall:SPX', 'move:SPX', 'rel:NDX:SPX'] },
-  { test: /\b(dollar|yen|euro|currency|currencies|forex|devaluation)\b/i, drafts: ['move:DXY', 'rise:GOLD', 'rel:GOLD:DXY'] },
-  { test: /\b(bonds?|yields?|treasur(?:y|ies)|debt ceiling|deficit)\b/i, drafts: ['move:US10Y', 'move:DXY', 'move:SPX'] },
-  { test: /\b(volatility|sell-?off|crash|plunge|tumble|slump|panic|rout)\b/i, drafts: ['rise:VIX', 'fall:SPX', 'move:SPX'] },
-  { test: /\b(gold|silver|safe haven)\b/i, drafts: ['move:GOLD', 'rise:GOLD', 'rel:GOLD:SPX'] },
-  { test: /\b(stocks?|wall street|shares|dow|s&p|nasdaq|markets? (?:rally|close|open))\b/i, drafts: ['move:SPX', 'move:NDX', 'rel:NDX:SPX'] },
-  { cats: ['crypto'], test: /\b(etf|sec|approval|approves|approved|regulat\w*|lawsuit|court|ban|bill|stablecoin)\b/i, drafts: ['rise:BTC', 'rise:ETH', 'rel:SOL:ETH', 'above:XRP', 'rel:ADA:ETH', 'above:SOL', 'rise:LINK'] },
-  { cats: ['crypto'], test: /\b(hack\w*|exploit\w*|breach\w*|stolen|drain\w*|outage|liquidat\w*)\b/i, drafts: ['fall:ETH', 'fall:BTC', 'move:BNB', 'below:SOL', 'move:AVAX', 'below:LINK'] },
+  { tag: 'Earnings watch', test: /\b(earnings|quarterly results|revenue|profit|ipo|merger|acquisition|acquire|layoffs?|job cuts)\b/i, drafts: ['above:{CO}', 'rel:{CO}:NDX', 'below:{CO}', 'move:{CO}'] },
+  { tag: 'AI boom', test: /\b(nvidia|nvda|chips?|semiconductors?|\bAI\b|artificial intelligence|data centers?|openai)\b/i, drafts: ['rel:NVDA:NDX', 'above:NVDA', 'above:MSFT', 'rel:NVDA:TSLA', 'above:NDX'] },
+  { tag: 'Ceasefire watch', test: /\b(ceasefire|truce|peace talks?|peace deal|peace plan|armistice)\b/i, drafts: ['below:OIL', 'below:GOLD', 'above:SPX', 'rel:SPX:GOLD', 'below:VIX'] },
+  { tag: 'Oil and conflict', test: /\b(oil|opec|crude|brent|iran|israel|gaza|russia|ukraine|war|sanctions?|shipping|red sea|strait|missile)\b/i, drafts: ['above:OIL', 'below:OIL', 'above:GOLD', 'rel:GOLD:SPX', 'rel:OIL:GOLD'] },
+  { tag: 'Rate decision', test: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|inflation|cpi|central bank|jobs report|unemployment|payrolls?|recession|gdp)\b/i, drafts: ['above:SPX', 'below:US10Y', 'rel:BTC:GOLD', 'above:BTC', 'below:DXY', 'above:GOLD', 'rel:BTC:SPX', 'above:NDX', 'above:ETH'] },
+  { tag: 'Trade war', test: /\b(tariffs?|trade war|trade deal|trade talks|china|export controls?)\b/i, drafts: ['below:SPX', 'rel:NDX:SPX', 'above:GOLD', 'above:DXY', 'below:OIL'] },
+  { tag: 'Dollar watch', test: /\b(dollar|yen|euro|currency|currencies|forex|devaluation)\b/i, drafts: ['above:DXY', 'below:DXY', 'rel:GOLD:DXY', 'above:GOLD'] },
+  { tag: 'Bond market', test: /\b(bonds?|yields?|treasur(?:y|ies)|debt ceiling|deficit)\b/i, drafts: ['below:US10Y', 'above:US10Y', 'below:DXY', 'above:SPX'] },
+  { tag: 'Market fear', test: /\b(volatility|sell-?off|crash|plunge|tumble|slump|panic|rout)\b/i, drafts: ['above:VIX', 'below:SPX', 'rel:GOLD:SPX', 'below:VIX'] },
+  { tag: 'Safe haven', test: /\b(gold|silver|safe haven)\b/i, drafts: ['above:GOLD', 'below:GOLD', 'rel:GOLD:SPX', 'rel:GOLD:BTC'] },
+  { tag: 'Stocks', test: /\b(stocks?|wall street|shares|dow|s&p|nasdaq|markets? (?:rally|close|open))\b/i, drafts: ['above:SPX', 'above:NDX', 'rel:NDX:SPX', 'below:SPX'] },
+  { tag: 'Crypto regulation', cats: ['crypto'], test: /\b(etf|sec|approval|approves|approved|regulat\w*|lawsuit|court|ban|bill)\b/i, drafts: ['above:ETH', 'rel:SOL:ETH', 'above:XRP', 'rel:ADA:ETH', 'above:SOL', 'above:LINK', 'rel:BTC:GOLD'] },
+  { tag: 'Stablecoins', cats: ['crypto'], test: /\b(stablecoins?|tether|usdt|usdc|circle)\b/i, drafts: ['rel:SOL:ETH', 'above:BNB', 'rel:ETH:BTC', 'above:SOL'] },
+  { tag: 'Memecoins', cats: ['crypto'], test: /\b(memecoins?|meme coins?|doge\w*|bonk|shib\w*|pepe)\b/i, drafts: ['rel:BONK:DOGE', 'rel:SHIB:DOGE', 'above:DOGE', 'rel:DOGE:BTC', 'below:DOGE'] },
+  { tag: 'Bitcoin treasuries', cats: ['crypto'], test: /\b(treasur(?:y|ies)|strategy|microstrategy|saylor|etf (?:inflows?|outflows?)|institutional)\b/i, drafts: ['above:BTC', 'rel:BTC:GOLD', 'rel:BTC:SPX', 'below:BTC'] },
+  { tag: 'Security incident', cats: ['crypto'], test: /\b(hack\w*|exploit\w*|breach\w*|stolen|drain\w*|outage|liquidat\w*)\b/i, drafts: ['below:ETH', 'below:SOL', 'rel:BNB:ETH', 'below:LINK', 'below:AVAX'] },
 ];
+
+/** Short event label for the topic that suggested this spec, used to open the question, e.g. "Rate decision". */
+export function tagForHeadline(title, cat, spec = '') {
+  const co = company(title) || 'SPX';
+  for (const t of TOPICS) {
+    if (t.cats && !t.cats.includes(cat)) continue;
+    if (!t.test.test(title)) continue;
+    if (!spec || t.drafts.some((d) => d.replaceAll('{CO}', co) === spec)) return t.tag;
+  }
+  return '';
+}
 
 /** Specs suggested by one headline (empty if it matches nothing). */
 export function draftsForHeadline(title, cat) {
@@ -305,10 +321,10 @@ export function draftsForHeadline(title, cat) {
     if (!t.test.test(title)) continue;
     out.push(...t.drafts.map((s) => s.replaceAll('{CO}', co || 'SPX')));
   }
-  if (co) out.push(`move:${co}`, `rel:${co}:NDX`);
+  if (co) out.push(`above:${co}`, `rel:${co}:NDX`, `move:${co}`);
   const cr = mentionedCrypto(title);
-  if (cr) out.push(`above:${cr}`, cr === 'BTC' ? 'move:BTC' : `rel:${cr}:BTC`, `move:${cr}`, `below:${cr}`);
-  return [...new Set(out.filter((s) => specAssets(s).every((a) => ASSETS[a])))].filter((s) => {
+  if (cr) out.push(`above:${cr}`, cr === 'BTC' ? 'rel:BTC:GOLD' : `rel:${cr}:BTC`, `below:${cr}`, `move:${cr}`);
+  return [...new Set(out.filter((s) => specAssets(s).every((a) => ASSETS[a] && (cat !== 'crypto' || ASSETS[a].cls === 'crypto'))))].filter((s) => {
     const [k, a, b] = s.split(':');
     return !(k === 'rel' && a === b);
   });
@@ -316,13 +332,13 @@ export function draftsForHeadline(title, cat) {
 
 // "market watch" fallbacks per category (no headline needed) and a crypto proxy that is tradable at weekends.
 export const WATCH = {
-  crypto: ['above:BTC', 'rel:ADA:SOL', 'move:BONK', 'below:ETH', 'rel:DOGE:BONK', 'above:SOL', 'move:AVAX', 'rel:LINK:ETH', 'above:ADA', 'move:SUI', 'below:BTC', 'rel:SHIB:DOGE', 'move:LTC', 'above:DOT', 'move:NEAR', 'rel:ETH:BTC'],
-  finance: ['above:SPX', 'below:GOLD', 'move:SPX', 'above:GOLD', 'below:US10Y', 'move:GOLD', 'move:DXY', 'move:US10Y', 'rise:VIX', 'rel:NDX:SPX'],
-  tech: ['above:NVDA', 'below:AAPL', 'above:MSFT', 'move:NVDA', 'rel:NVDA:NDX', 'move:AAPL', 'move:MSFT', 'move:GOOGL', 'move:META'],
-  business: ['above:AMZN', 'below:TSLA', 'above:OIL', 'move:AMZN', 'move:TSLA', 'move:OIL', 'rel:TSLA:NDX', 'move:AAPL'],
-  world: ['below:OIL', 'above:GOLD', 'move:OIL', 'move:GOLD', 'rise:VIX', 'move:DXY', 'rel:GOLD:SPX'],
+  crypto: ['above:BTC', 'rel:ADA:SOL', 'below:ETH', 'rel:DOGE:BONK', 'above:SOL', 'rel:LINK:ETH', 'above:ADA', 'below:BTC', 'rel:SHIB:DOGE', 'above:DOT', 'rel:BTC:GOLD', 'above:XRP', 'rel:ETH:BTC', 'rel:AVAX:SOL', 'above:BNB', 'rel:BNB:ETH', 'move:BONK', 'above:LTC', 'below:SOL', 'rel:SUI:NEAR'],
+  finance: ['above:SPX', 'below:GOLD', 'above:GOLD', 'below:US10Y', 'rel:NDX:SPX', 'above:NDX', 'rel:GOLD:SPX', 'below:DXY', 'above:VIX', 'rel:GOLD:BTC', 'rel:BTC:SPX', 'move:US10Y'],
+  tech: ['above:NVDA', 'below:AAPL', 'above:MSFT', 'rel:NVDA:NDX', 'rel:AAPL:MSFT', 'above:GOOGL', 'rel:META:GOOGL', 'above:META', 'rel:NVDA:TSLA', 'move:NVDA'],
+  business: ['above:AMZN', 'below:TSLA', 'above:OIL', 'rel:TSLA:NDX', 'rel:AMZN:AAPL', 'below:OIL', 'rel:OIL:GOLD', 'above:TSLA', 'move:AMZN'],
+  world: ['below:OIL', 'above:GOLD', 'rel:GOLD:SPX', 'above:VIX', 'below:DXY', 'rel:OIL:GOLD', 'above:OIL', 'below:GOLD', 'move:OIL'],
 };
-export const CRYPTO_PROXY = ['above:ADA', 'move:BONK', 'rel:AVAX:SOL', 'below:SOL', 'above:LINK', 'rel:DOT:ADA', 'move:SUI', 'above:BNB', 'rel:SHIB:BONK', 'move:LTC', 'move:BTC', 'rel:ETH:BTC', 'move:ETH', 'rel:SOL:ETH', 'move:BNB', 'move:SOL', 'rise:BTC', 'fall:ETH', 'move:XRP', 'move:DOGE'];
+export const CRYPTO_PROXY = ['above:ADA', 'rel:AVAX:SOL', 'below:SOL', 'above:LINK', 'rel:DOT:ADA', 'above:BNB', 'rel:SHIB:BONK', 'above:BTC', 'rel:ETH:BTC', 'below:ETH', 'rel:SOL:ETH', 'above:XRP', 'rel:DOGE:BTC', 'above:SUI', 'below:BTC', 'move:BONK', 'above:LTC', 'rel:NEAR:AVAX'];
 
 export const specAssets = (spec) => {
   const [k, a, b] = spec.split(':');
@@ -351,6 +367,7 @@ export function shuffled(list, seed) {
 }
 
 export const span = (s) => (s < 86400 ? `${s / 3600} hours` : `${s / 86400} day${s === 86400 ? '' : 's'}`);
+const moveBps = (A, horizon) => { const b = ASSETS[A].bps[horizon >= 86400 ? 1 : 0] * (horizon >= H72 ? 1.7 : 1); return horizon >= H72 ? Math.round(b / 10) * 10 : Math.round(b); };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const pct = (bps) => `${bps / 100}%`;
 function fmt(a, p) {
@@ -383,17 +400,21 @@ export function niceLevel(price, bps, dir) {
 
 /** Round level for display: $102,000 / $0.66 / $0.00002500, trailing zeros removed. */
 function fmtLevel(a, p) {
-  if (ASSETS[a].unit) return fmt(a, p);
+  if (ASSETS[a].unit) {
+    const n = p >= 1000 ? Math.round(p).toLocaleString('en-US') : Math.abs(p * 100 - Math.round(p * 100)) < 1e-6 ? p.toFixed(2) : p.toFixed(3);
+    return fmt(a, p).replace(/[\d.,]+/, n);
+  }
   if (p >= 1000) return `$${Math.round(p).toLocaleString('en-US')}`;
   if (p >= 1) return `$${String(+p.toFixed(3))}`;
   return `$${p.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')}`;
 }
 
 /** Build the NewMarket struct (without bond) for a spec. prices = { SYMBOL: number }. */
-export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec) {
+export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec, tag = '') {
   const [kind, A, B] = spec.split(':');
-  const hi = horizon >= 86400 ? 1 : 0;
-  const bps = ASSETS[A].bps[hi];
+  const bps = moveBps(A, horizon);
+  const lead = tag ? `${tag}: ` : '';
+  const q = (text) => (lead + text).slice(0, 270);
   const closeTime = BigInt(nowSec + Math.max(600, Math.floor(horizon / 4)));
   const resolveAfter = BigInt(nowSec + horizon);
   const base = {
@@ -407,7 +428,7 @@ export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec) {
     const target = prices[A] * (kind === 'fall' ? 1 - bps / 10000 : 1 + bps / 10000);
     return {
       ...base, targetPrice: BigInt(Math.round(target * 1e8)), yesIfBelow: kind === 'fall',
-      question: `Will ${nm} ${kind} at least ${pct(bps)} within ${span(horizon)}?`,
+      question: q(`${lead ? 'will' : 'Will'} ${nm} ${kind} at least ${pct(bps)} within ${span(horizon)}?`),
       resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} when created. YES if its value ${span(horizon)} later is ${kind === 'fall' ? 'below' : 'at or above'} ${fmt(A, target)}. ${note}`,
     };
   }
@@ -416,21 +437,21 @@ export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec) {
     const when = span(horizon);
     return {
       ...base, targetPrice: BigInt(Math.round(target * 1e8)), yesIfBelow: kind === 'below',
-      question: `Will ${nm} be ${kind === 'below' ? 'below' : 'above'} ${fmtLevel(A, target)} in ${when}?`,
+      question: q(`${lead ? 'will' : 'Will'} ${nm} be ${kind === 'below' ? 'below' : 'above'} ${fmtLevel(A, target)} in ${when}?`),
       resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} when created. YES if its value ${when} later is ${kind === 'below' ? 'below' : 'at or above'} ${fmtLevel(A, target)}. ${note}`,
     };
   }
   if (kind === 'move') {
     return {
       ...base, kind: 2, targetPrice: BigInt(bps),
-      question: `Will ${nm} move at least ${pct(bps)} (up or down) within ${span(horizon)}?`,
+      question: q(`${lead ? 'will' : 'Will'} ${nm} move at least ${pct(bps)} (up or down) within ${span(horizon)}?`),
       resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} when created. YES if its value ${span(horizon)} later differs from that by ${pct(bps)} or more in either direction (percent change of the quoted value). ${note}`,
     };
   }
   const nb = ASSETS[B].name;
   return {
     ...base, kind: 1, asset2: B, baselinePrice2: BigInt(Math.round(prices[B] * 1e8)),
-    question: `Will ${nm} outperform ${nb} over the next ${span(horizon)}?`,
+    question: q(`${lead ? 'will' : 'Will'} ${nm} outperform ${nb} over the next ${span(horizon)}?`),
     resolutionRule: `${cap(nm)} was ${fmt(A, prices[A])} and ${nb} was ${fmt(B, prices[B])} when created. YES if ${nm}'s percentage change over ${span(horizon)} is greater than ${nb}'s (a tie is NO). ${note}`,
   };
 }
@@ -454,7 +475,7 @@ export function validateMarket(m, nowSec) {
 }
 
 // --- reading what is already on chain
-const horizonClass = (m) => (Number(m.resolveAfter) - Number(m.closeTime) >= 40000 ? H24 : H3);
+const horizonClass = (m) => { const g = Number(m.resolveAfter) - Number(m.closeTime); return g >= 150000 ? H72 : g >= 40000 ? H24 : H3; };
 const isActive = (m) => Number(m.status) <= 4; // Open..Disputed
 const keyOf = (asset, kind, asset2, h) => `${asset}|${Number(kind)}|${asset2 || ''}|${h}`;
 export function parseCurator(m) {
@@ -493,12 +514,20 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, max
   const dayIndex = Math.floor(nowSec / 86400);
   const used = new Set(mine.map((x) => x.p.title));
   const all = (await headlines()).filter((h) => !used.has(h.title));
-  const prefer = todays.length % 2 === 0 ? H3 : H24;
+  // rotate the measurement time (3 hours / 1 day / 3 days) and spread the day over different assets and question styles
+  const horizons = shuffled([H3, H24, H72], dayIndex * 13 + todays.length * 5);
+  const usedAsset = {}; const usedKind = {};
+  for (const x of todays) { for (const a of [x.m.asset, x.m.asset2]) if (a) usedAsset[a] = (usedAsset[a] || 0) + 1; usedKind[Number(x.m.kind)] = (usedKind[Number(x.m.kind)] || 0) + 1; }
+  const wear = (spec) => {
+    const [k, A, B] = spec.split(':');
+    return (usedAsset[A] || 0) * 2 + (B ? usedAsset[B] || 0 : 0) + (usedKind[k === 'move' ? 2 : k === 'rel' ? 1 : 0] || 0) + (k === 'move' ? 1.5 : 0) + (k === 'rise' || k === 'fall' ? 0.5 : 0);
+  };
   let attempts = 0;
 
   async function tryCandidates(specs, cat, title, outlet) {
-    for (const horizon of [prefer, prefer === H3 ? H24 : H3]) {
-      for (const spec of shuffled(specs, dayIndex * 31 + todays.length * 7 + horizon)) {
+    for (const horizon of horizons) {
+      const order = shuffled(specs, dayIndex * 31 + todays.length * 7 + horizon).map((spec, i) => ({ spec, i })).sort((a, b) => wear(a.spec) - wear(b.spec) || a.i - b.i).map((x) => x.spec);
+      for (const spec of order) {
         if (!specAssets(spec).every((a) => eligible(a, nowSec, horizon))) continue;
         if (isDuplicate(spec, horizon, markets, nowSec)) continue;
         if (attempts++ >= maxAttempts) return null;
@@ -507,7 +536,7 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, max
         try { prices = await spot(syms); } catch { continue; }
         if (syms.some((s) => !(prices?.[s] > 0))) continue;
         if (syms.some((s) => prices[s] * 1e8 < 5000)) continue; // prices are stored with 8 decimals: too tiny a price would be too coarse to settle fairly
-        const market = buildMarket(spec, title, cat, outlet, horizon, prices, nowSec);
+        const market = buildMarket(spec, title, cat, outlet, horizon, prices, nowSec, tagForHeadline(title, cat, spec));
         if (validateMarket(market, nowSec)) continue;
         return { market, cat, title, outlet, spec, horizon };
       }
@@ -530,7 +559,7 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, max
         if (r) return r;
       }
       // no usable headline for this category: a clearly labelled market-watch market keeps the day moving
-      for (const spec of shuffled(proxy ? CRYPTO_PROXY : WATCH[cat], dayIndex * 17 + todays.length)) {
+      for (const spec of shuffled(proxy ? CRYPTO_PROXY : WATCH[cat], dayIndex * 17 + todays.length).sort((a, b) => wear(a) - wear(b))) {
         const r = await tryCandidates([spec], cat, stamp(spec), 'market-watch');
         if (r) return r;
       }
