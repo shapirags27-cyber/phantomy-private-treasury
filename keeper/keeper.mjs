@@ -54,6 +54,24 @@ export const ASSETS = {
   TSLA: { name: 'Tesla', cls: 'us', yh: 'TSLA', bps: [200, 400] },
 };
 export const isYahoo = (a) => !!ASSETS[a]?.yh;
+
+// ------------------------------------------------------------------ data assets (no price: settled from a public number)
+
+// Tentative FOMC decision days (second day of each meeting), from federalreserve.gov/monetarypolicy/fomccalendars.htm.
+// 2027-10-27 is a strategy meeting with no rate decision. Add the next year's dates when the Fed publishes them.
+export const FOMC = ['2027-01-27', '2027-03-17', '2027-04-28', '2027-06-09', '2027-07-28', '2027-09-15', '2027-11-17', '2028-01-26'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const fmtDay = (d) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}, ${d.slice(0, 4)}`;
+export const fmtMonth = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+/** Asset strings (max 16 chars) that name a public data series instead of a price. */
+export function dataAsset(a) {
+  let m;
+  if ((m = /^FED(\d{4}-\d{2}-\d{2})$/.exec(a || ''))) return { type: 'fed', date: m[1], cls: 'data', name: `the Fed rate decision of ${fmtDay(m[1])}` };
+  if ((m = /^(CPI|UNR)(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(a || ''))) return { type: m[1].toLowerCase(), month: m[2], cls: 'data', name: m[1] === 'CPI' ? `US inflation for ${fmtMonth(m[2])}` : `US unemployment for ${fmtMonth(m[2])}` };
+  if ((m = /^QK([56])$/.exec(a || ''))) return { type: 'quake', mag: Number(m[1]), cls: 'data', name: `magnitude ${m[1]}+ earthquakes` };
+  return null;
+}
+export const info = (a) => ASSETS[a] || dataAsset(a);
 const MAX_SOURCE_GAP = 0.01; // two crypto sources must agree within 1%
 const MAX_SAMPLE_AGE = 15 * 60; // sample must be within 15 min of the measurement time
 const MAX_CLOSED_AGE = 4 * 86400; // a closed exchange's last trade may be up to 4 days old
@@ -64,7 +82,7 @@ const UA = 'Mozilla/5.0 (compatible; phorva-veil-keeper)';
 // "us" = US stocks/indices. Winter hours are 14:30-21:00 UTC and summer 13:30-20:00, so the window below is inside both.
 // "fx24" = gold/oil/dollar/yields: nearly 24x5, Mon 00:00 UTC to Fri 20:55 UTC.
 export function isOpen(cls, ts) {
-  if (cls === 'crypto') return true;
+  if (cls === 'crypto' || cls === 'data') return true;
   const d = new Date(ts * 1000);
   const dow = d.getUTCDay();
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -75,7 +93,7 @@ export function isOpen(cls, ts) {
 }
 /** The market must be open now AND when the price is measured, so "unchanged because closed" cannot decide a market. */
 export const eligible = (asset, nowSec, horizon) =>
-  !!ASSETS[asset] && isOpen(ASSETS[asset].cls, nowSec) && isOpen(ASSETS[asset].cls, nowSec + horizon);
+  !!info(asset) && isOpen(info(asset).cls, nowSec) && isOpen(info(asset).cls, nowSec + horizon);
 
 // ------------------------------------------------------------------ price parsing (pure, tested offline)
 
@@ -459,8 +477,8 @@ export function buildMarket(spec, title, cat, outlet, horizon, prices, nowSec, t
 /** The same structural checks the contract does, so a bad draft is never sent. Returns an error string or null. */
 export function validateMarket(m, nowSec) {
   if (!m.question || !m.resolutionRule) return 'empty text';
-  if (!ASSETS[m.asset]) return 'unknown asset';
-  if (m.baselinePrice <= 0n) return 'baseline must be positive';
+  if (!info(m.asset)) return 'unknown asset';
+  if (m.baselinePrice <= 0n && !dataAsset(m.asset)) return 'baseline must be positive';
   if (m.kind === 0 && m.targetPrice <= 0n) return 'threshold target must be positive';
   if (m.kind === 1) {
     if (!ASSETS[m.asset2]) return 'relative needs a second asset';
@@ -472,6 +490,179 @@ export function validateMarket(m, nowSec) {
   if (Number(m.closeTime) <= nowSec) return 'close time must be in the future';
   if (Number(m.resolveAfter) < Number(m.closeTime) + 600) return 'measurement must be 10+ minutes after close';
   return null;
+}
+
+// ------------------------------------------------------------------ data markets: Fed decisions, CPI, jobs, earthquakes
+
+const DAY = 86400;
+const dayTs = (d, h = 0) => Math.floor(Date.parse(`${d}T00:00:00Z`) / 1000) + h * 3600;
+const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+const addDays = (d, n) => isoDay(dayTs(d) + n * DAY);
+const monthOf = (d) => d.slice(0, 7);
+function addMonths(m, n) {
+  const k = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + n;
+  return `${Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`;
+}
+const round1 = (x) => Math.round(x * 10) / 10;
+const e8 = (x) => BigInt(Math.round(x * 100)) * 1_000_000n; // x with at most 2 decimals -> 1e8 scale
+
+/** FRED "fredgraph.csv": header line then `date,value` rows; "." or empty = no observation yet. */
+export function parseFredCsv(text) {
+  const rows = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const [d, v] = line.split(',');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test((d || '').trim())) continue;
+    if (v === undefined || v.trim() === '' || v.trim() === '.') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) rows.push({ date: d.trim(), value: n });
+  }
+  if (!rows.length) throw new Error('fred: no observations in the response');
+  return rows.sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+const exact = (rows, date) => rows.find((r) => r.date === date)?.value;
+const upTo = (rows, date) => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].date <= date) return rows[i]; return null; };
+
+/** 12-month change in percent, one decimal, from CPIAUCNS index rows. Both months must exist. */
+export function cpiYoy(rows, month) {
+  const cur = exact(rows, `${month}-01`);
+  const prev = exact(rows, `${addMonths(month, -12)}-01`);
+  if (!(cur > 0) || !(prev > 0)) throw new Error(`fred: CPIAUCNS has no reading for ${month} yet`);
+  return round1((cur / prev - 1) * 100);
+}
+export function unrValue(rows, month) {
+  const v = exact(rows, `${month}-01`);
+  if (v === undefined) throw new Error(`fred: UNRATE has no reading for ${month} yet`);
+  return round1(v);
+}
+/** Upper end of the Fed's target range on the day after the decision (changes take effect the next day). */
+export function fedValue(rows, decisionDay) {
+  const eff = addDays(decisionDay, 1);
+  if (rows[rows.length - 1].date < eff) throw new Error(`fred: DFEDTARU only runs to ${rows[rows.length - 1].date}, need ${eff}`);
+  return upTo(rows, eff).value;
+}
+
+const getText = async (url) => {
+  const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`${url} -> ${res.status}`);
+  return res.text();
+};
+const fredUrl = (id, fromDay) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${fromDay}`;
+const isoSec = (s) => new Date(s * 1000).toISOString().slice(0, 19);
+
+/** Settled value of a data asset at `ts` as { price, evidence } (price = the number, same shape as priceAt). */
+export async function dataValueAt(d, ts, f = {}) {
+  const text = f.text || getText;
+  const json = f.json || getJson;
+  if (d.type === 'fed') {
+    const v = fedValue(parseFredCsv(await text(fredUrl('DFEDTARU', addDays(d.date, -40)))), d.date);
+    return { price: v, evidence: `FRED DFEDTARU (Fed target range, upper limit) = ${v}% on ${addDays(d.date, 1)}` };
+  }
+  if (d.type === 'cpi') {
+    const v = cpiYoy(parseFredCsv(await text(fredUrl('CPIAUCNS', `${addMonths(d.month, -14)}-01`))), d.month);
+    return { price: v, evidence: `FRED CPIAUCNS: 12-month change for ${d.month} = ${v}%` };
+  }
+  if (d.type === 'unr') {
+    const v = unrValue(parseFredCsv(await text(fredUrl('UNRATE', `${addMonths(d.month, -2)}-01`))), d.month);
+    return { price: v, evidence: `FRED UNRATE for ${d.month} = ${v}%` };
+  }
+  if (d.type === 'quake') {
+    const r = await json(`https://earthquake.usgs.gov/fdsnws/event/1/count?format=geojson&starttime=${isoSec(ts - DAY)}&endtime=${isoSec(ts)}&minmagnitude=${d.mag}`);
+    const n = Number(r?.count);
+    if (!Number.isInteger(n) || n < 0) throw new Error('usgs: no count in the response');
+    return { price: n, evidence: `USGS earthquake catalog: ${n} events of magnitude ${d.mag}+ between ${isoSec(ts - DAY)}Z and ${isoSec(ts)}Z` };
+  }
+  throw new Error(`unsupported data asset ${d.type}`);
+}
+
+/** Latest readings the curator needs: { fed: rows, cpi: rows, unr: rows } (a failed series is simply left out). */
+export async function loadMacro({ text = getText, nowSec = Math.floor(Date.now() / 1000), log = console.log } = {}) {
+  const out = {};
+  for (const [key, id, back] of [['fed', 'DFEDTARU', 40 * DAY], ['cpi', 'CPIAUCNS', 800 * DAY], ['unr', 'UNRATE', 120 * DAY]]) {
+    try { out[key] = parseFredCsv(await text(fredUrl(id, isoDay(nowSec - back)))); } catch (e) { log(`  macro ${id}: ${e.message}`); }
+  }
+  return out;
+}
+
+const DATA_TAG = { fed: 'Rate decision', cpi: 'Inflation watch', unr: 'Jobs report', quake: 'Quake watch' };
+const DATA_NOTE = {
+  fred: 'Data: FRED (Federal Reserve Bank of St. Louis), public series. The keeper posts the number as evidence and anyone can dispute within the dispute window. If the number is not published within 7 days the market is voided and everyone is refunded.',
+  usgs: 'Data: USGS public earthquake catalog (count of events by magnitude). The keeper posts the count as evidence and anyone can dispute within the dispute window.',
+};
+export const DATA_TOPICS = {
+  fed: /\b(fed|fomc|rate cuts?|rate hikes?|interest rates?|powell|central bank)\b/i,
+  cpi: /\b(inflation|cpi|consumer prices?|cost of living|prices rose|price rises?)\b/i,
+  unr: /\b(jobs? report|unemployment|payrolls?|jobless|labou?r market|hiring|layoffs?|job cuts)\b/i,
+  quake: /\b(earthquakes?|quakes?|tsunami|seismic|magnitude)\b/i,
+};
+export const dataTopicsFor = (title) => Object.keys(DATA_TOPICS).filter((k) => DATA_TOPICS[k].test(title));
+
+/** Markets the data layer can offer right now for one topic (fed | cpi | unr | quake). */
+export function dataMarkets(topic, macro, nowSec, title, cat, outlet) {
+  const out = [];
+  const tag = DATA_TAG[topic];
+  const newsSource = `Phorva AI curator | ${isoDay(nowSec)} | ${cat}/${outlet} | ${title}`.slice(0, 690);
+  const mk = (asset, question, rule, targetPrice, yesIfBelow, closeTime, resolveAfter) => ({
+    newsSource, asset, asset2: '', kind: 0, baselinePrice: 0n, baselinePrice2: 0n, targetPrice, yesIfBelow,
+    closeTime: BigInt(closeTime), resolveAfter: BigInt(resolveAfter), question: question.slice(0, 270), resolutionRule: rule.slice(0, 690),
+  });
+  if (topic === 'fed') {
+    const rows = macro?.fed;
+    if (!rows?.length) return out;
+    const cur = upTo(rows, isoDay(nowSec))?.value;
+    const day = FOMC.find((d) => dayTs(d, 12) > nowSec + 3600 && dayTs(d, 12) < nowSec + 45 * DAY);
+    if (!(cur > 0) || !day) return out;
+    const asset = `FED${day}`;
+    const eff = addDays(day, 1);
+    const hike = +(cur + 0.25).toFixed(2);
+    const close = dayTs(day, 12);
+    const res = dayTs(day, 62); // two days after the decision, 14:00 UTC
+    out.push(mk(asset, `${tag}: will the Fed cut interest rates at its ${fmtDay(day)} meeting?`,
+      `The upper limit of the Fed's target range is ${cur}% today (FRED series DFEDTARU). YES if the upper limit on ${eff}, the day after the decision, is below ${cur}%. A hold or a hike is NO. ${DATA_NOTE.fred}`, e8(cur), true, close, res));
+    out.push(mk(asset, `${tag}: will the Fed raise interest rates at its ${fmtDay(day)} meeting?`,
+      `The upper limit of the Fed's target range is ${cur}% today (FRED series DFEDTARU). YES if the upper limit on ${eff}, the day after the decision, is ${hike}% or higher. A hold or a cut is NO. ${DATA_NOTE.fred}`, e8(hike), false, close, res));
+    return out;
+  }
+  if (topic === 'cpi' || topic === 'unr') {
+    const rows = macro?.[topic];
+    if (!rows?.length) return out;
+    const lastMonth = monthOf(rows[rows.length - 1].date);
+    const next = addMonths(lastMonth, 1);
+    const after = addMonths(next, 1);
+    const close = dayTs(`${after}-01`);
+    if (close < nowSec + 3 * 3600) return out;
+    let last;
+    try { last = topic === 'cpi' ? cpiYoy(rows, lastMonth) : unrValue(rows, lastMonth); } catch { return out; }
+    const asset = `${topic === 'cpi' ? 'CPI' : 'UNR'}${next}`;
+    const res = dayTs(`${after}-${topic === 'cpi' ? '20' : '12'}`, 14);
+    const what = topic === 'cpi' ? 'US annual inflation (the 12-month change in consumer prices)' : 'the US unemployment rate';
+    const series = topic === 'cpi' ? 'CPIAUCNS (CPI-U, all items, not seasonally adjusted; 12-month change rounded to one decimal)' : 'UNRATE (civilian unemployment rate, one decimal)';
+    const up = +(last + 0.1).toFixed(1);
+    if (up > 0) {
+      out.push(mk(asset, `${tag}: will ${what} for ${fmtMonth(next)} come in at ${up.toFixed(1)}% or higher?`,
+        `The latest reading, for ${fmtMonth(lastMonth)}, was ${last.toFixed(1)}%. YES if the ${fmtMonth(next)} figure is ${up.toFixed(1)}% or higher. FRED series ${series}. ${DATA_NOTE.fred}`, e8(up), false, close, res));
+    }
+    if (last > 0) {
+      out.push(mk(asset, `${tag}: will ${what} for ${fmtMonth(next)} come in below ${last.toFixed(1)}%?`,
+        `The latest reading, for ${fmtMonth(lastMonth)}, was ${last.toFixed(1)}%. YES if the ${fmtMonth(next)} figure is below ${last.toFixed(1)}%. FRED series ${series}. ${DATA_NOTE.fred}`, e8(last), true, close, res));
+    }
+    return out;
+  }
+  if (topic === 'quake') {
+    const close = nowSec + 6 * 3600;
+    const res = close + DAY; // the 24 hours that count start when betting closes
+    const win = `${isoSec(close).slice(0, 16).replace('T', ' ')} and ${isoSec(res).slice(0, 16).replace('T', ' ')} UTC`;
+    out.push(mk('QK6', `${tag}: will a magnitude 6.0 or stronger earthquake strike anywhere on Earth between ${win}?`,
+      `YES if the USGS earthquake catalog lists at least 1 event of magnitude 6.0 or higher anywhere in the world between ${win}. ${DATA_NOTE.usgs}`, e8(1), false, close, res));
+    out.push(mk('QK5', `${tag}: will there be 4 or more magnitude 5.0+ earthquakes on Earth between ${win}?`,
+      `YES if the USGS earthquake catalog lists at least 4 events of magnitude 5.0 or higher anywhere in the world between ${win}. ${DATA_NOTE.usgs}`, e8(4), false, close, res));
+  }
+  return out;
+}
+
+/** A data market is a duplicate when the same question already exists (dates are part of the asset; quakes repeat daily). */
+export function isDataDuplicate(m, markets, nowSec) {
+  return markets.some((x) => x.asset === m.asset && Boolean(x.yesIfBelow) === Boolean(m.yesIfBelow) && Number(x.kind) === 0
+    && (!/^QK/.test(m.asset) || Number(x.resolveAfter) > nowSec - 12 * 3600));
 }
 
 // --- reading what is already on chain
@@ -502,7 +693,7 @@ export function isDuplicate(spec, horizon, markets, nowSec) {
  * Choose at most one market to publish now. deps.headlines() -> [{ cat, outlet, title }], deps.spot(symbols) -> {SYM: price}.
  * Returns { market, cat, title, outlet, spec, horizon } or { skip: reason }.
  */
-export async function planMarket({ nowSec, markets, keeper, headlines, spot, maxAttempts = 16 }) {
+export async function planMarket({ nowSec, markets, keeper, headlines, spot, macro = null, maxAttempts = 16 }) {
   const day = new Date(nowSec * 1000);
   const today = day.toISOString().slice(0, 10);
   const mine = markets.filter((m) => m.creator.toLowerCase() === keeper.toLowerCase()).map((m) => ({ m, p: parseCurator(m) })).filter((x) => x.p);
@@ -523,6 +714,18 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, max
     return (usedAsset[A] || 0) * 2 + (B ? usedAsset[B] || 0 : 0) + (usedKind[k === 'move' ? 2 : k === 'rel' ? 1 : 0] || 0) + (k === 'move' ? 1.5 : 0) + (k === 'rise' || k === 'fall' ? 0.5 : 0);
   };
   let attempts = 0;
+  const dataToday = todays.filter((x) => dataAsset(x.m.asset)).length;
+  /** Event markets settled from public data (Fed decision, CPI, jobs, earthquakes); at most 2 a day. */
+  function tryData(topics, cat, title, outlet) {
+    if (dataToday >= 2) return null;
+    for (const topic of shuffled(topics, dayIndex * 7 + todays.length)) {
+      for (const market of shuffled(dataMarkets(topic, macro, nowSec, title, cat, outlet), dayIndex * 3 + todays.length)) {
+        if (isDataDuplicate(market, markets, nowSec) || validateMarket(market, nowSec)) continue;
+        return { market, cat, title, outlet, spec: `data:${market.asset}`, horizon: Number(market.resolveAfter) - nowSec };
+      }
+    }
+    return null;
+  }
 
   async function tryCandidates(specs, cat, title, outlet) {
     for (const horizon of horizons) {
@@ -553,9 +756,18 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, max
   for (const proxy of [false, true]) {
     for (const cat of rankCategories(counts, dayIndex)) {
       for (const h of all.filter((x) => x.cat === cat).slice(0, 12)) {
+        if (!proxy) {
+          const dt = dataTopicsFor(h.title);
+          const r = dt.length ? tryData(dt, cat, h.title, h.outlet) : null;
+          if (r) return r;
+        }
         const specs = draftsForHeadline(h.title, cat);
         if (!specs.length) continue;
         const r = await tryCandidates(specs, cat, h.title, h.outlet);
+        if (r) return r;
+      }
+      if (!proxy && (cat === 'finance' || cat === 'world')) {
+        const r = tryData(cat === 'finance' ? ['fed', 'cpi', 'unr'] : ['quake'], cat, cat === 'finance' ? 'Economic calendar' : 'Earthquake watch', 'market-watch');
         if (r) return r;
       }
       // no usable headline for this category: a clearly labelled market-watch market keeps the day moving
@@ -598,6 +810,8 @@ const iso = (s) => new Date(s * 1000).toISOString().slice(0, 16) + 'Z';
 export async function priceAt(asset, ts, opts = {}) {
   const maxAge = opts.maxAge ?? MAX_SAMPLE_AGE;
   const maxGap = opts.maxGap ?? MAX_SOURCE_GAP;
+  const dat = dataAsset(asset);
+  if (dat) return dataValueAt(dat, ts, opts.fetchers);
   const a = ASSETS[asset];
   if (!a) throw new Error(`unsupported asset ${asset}`);
   if (a.yh) {
@@ -888,12 +1102,15 @@ async function main() {
     }
   }
 
+  let macro = null;
+  let macroAt = 0;
   async function curate(markets) {
     if (process.env.CURATE === 'off') return;
     const bal = Number(await publicClient.getBalance({ address: account.address })) / 1e18;
     if (bal < MIN_KEEPER_BALANCE) return console.log(`curator: keeper balance ${bal} tBNB is below ${MIN_KEEPER_BALANCE}, skipping`);
     const nowSec = Number((await publicClient.getBlock()).timestamp);
-    const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot });
+    if (!macro || Date.now() - macroAt > 6 * 3600_000) { macroAt = Date.now(); const fresh = await loadMacro({ nowSec }).catch(() => null); if (fresh && Object.keys(fresh).length) macro = fresh; }
+    const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot, macro });
     if (plan.skip) return console.log(`curator: ${plan.skip}`);
     const { question, resolutionRule, ...rest } = plan.market;
     console.log(`curator: publishing [${plan.cat}] "${question}" (${plan.outlet}: "${plan.title}")`);

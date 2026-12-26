@@ -60,3 +60,7 @@ Non-crypto markets (indices, gold, oil, the dollar index, yields, VIX, large tec
 - Non-crypto prices still come from one source (Yahoo Finance); creation time is estimated from the market's close and resolve times.
 
 **News page.** `news.json` is third-party RSS content. The keeper strips HTML, limits lengths, accepts only http(s) links and drops old or future-dated items; the site renders it as plain text and outbound links only. News headlines are never used to decide any market outcome (resolution uses prices only).
+
+## Data-settled event markets (v14)
+
+The keeper settles four more kinds of market from public numbers instead of prices: Fed decisions (FRED `DFEDTARU`, upper limit of the target range the day after the decision), US CPI 12-month change (`CPIAUCNS`, not seasonally adjusted, one decimal), US unemployment (`UNRATE`) and earthquake counts (USGS catalog). Each is a threshold market whose `asset` string names the series. Trust assumptions: the keeper computes the number and anyone can dispute it in the window; FRED and USGS are single sources with no cross-check; the FOMC date table is hard-coded and tentative until the Fed confirms each meeting. If a number is not published within 7 days the market is voided and refunded.
