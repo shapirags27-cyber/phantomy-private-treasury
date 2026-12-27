@@ -38,6 +38,7 @@
   --c-tech: #2563c9;
   --c-business: #8a3fc2;
   --c-world: #b3243b;
+  --c-sports: #1f8f55;
   --shadow: 0 1px 2px rgba(45, 28, 130, 0.06), 0 10px 28px -14px rgba(60, 40, 180, 0.22);
   --display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --body: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -83,6 +84,7 @@
   --c-tech: #78a9ff;
   --c-business: #c99bff;
   --c-world: #ff8da1;
+  --c-sports: #5ad694;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
@@ -247,6 +249,7 @@ details.fold[open] > summary::after { content: '–'; }
 .cat-tech { --c: var(--c-tech); }
 .cat-business { --c: var(--c-business); }
 .cat-world { --c: var(--c-world); }
+.cat-sports { --c: var(--c-sports); }
 
 .visibility { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--card); }
 .visibility > div { padding: 18px 20px; }

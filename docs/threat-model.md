@@ -64,3 +64,7 @@ Non-crypto markets (indices, gold, oil, the dollar index, yields, VIX, large tec
 ## Data-settled event markets (v14)
 
 The keeper settles four more kinds of market from public numbers instead of prices: Fed decisions (FRED `DFEDTARU`, upper limit of the target range the day after the decision), US CPI 12-month change (`CPIAUCNS`, not seasonally adjusted, one decimal), US unemployment (`UNRATE`) and earthquake counts (USGS catalog). Each is a threshold market whose `asset` string names the series. Trust assumptions: the keeper computes the number and anyone can dispute it in the window; FRED and USGS are single sources with no cross-check; the FOMC date table is hard-coded and tentative until the Fed confirms each meeting. If a number is not published within 7 days the market is voided and refunded.
+
+## Football match markets (v17)
+
+The keeper settles match markets (result, goals, both teams score, shots, shots on target, red card, first-half substitution, anytime scorer) from ESPN's public match data. Trust assumptions: ESPN is a single unaudited source; the keeper computes the number and anyone can dispute it. The keeper refuses to settle (and retries) when the match is not final, when it went to extra time or penalties, or when the data is incomplete (for example goal events that do not add up to the score), so missing data leads to a refund after 7 days rather than a wrong answer. Transfer-news markets are not offered because no public data source settles them.

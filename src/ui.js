@@ -47,6 +47,7 @@ export const CATS = [
   ['tech', 'Tech'],
   ['business', 'Business'],
   ['world', 'World'],
+  ['sports', 'Sports'],
 ];
 export const CAT_LABEL = Object.fromEntries(CATS);
 const CRYPTO = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR', 'SHIB', 'BONK'];
@@ -65,6 +66,7 @@ export function dataSeries(sym) {
   let m;
   if ((m = /^FED(\d{4})-(\d{2})-(\d{2})$/.exec(a))) return { name: `Fed decision, ${MON[+m[2] - 1]} ${+m[3]}`, unit: 'pct', src: 'FRED (St. Louis Fed)' };
   if ((m = /^(CPI|UNR)(\d{4})-(\d{2})$/.exec(a))) return { name: `${m[1] === 'CPI' ? 'US inflation' : 'US unemployment'}, ${MON[+m[3] - 1]} ${m[2]}`, unit: 'pct', src: 'FRED (St. Louis Fed)' };
+  if (/^SP[HADGBSTRFP]\d{5,10}$/.test(a)) return { name: 'Football match data', unit: 'match', src: 'ESPN match data', plain: true };
   if ((m = /^QK([56])$/.exec(a))) return { name: `Magnitude ${m[1]}+ earthquakes`, unit: 'count', src: 'the USGS earthquake catalog' };
   return null;
 }
@@ -72,7 +74,7 @@ export const assetName = (sym) => NAMES[String(sym || '').toUpperCase()] || data
 
 /** crypto | finance | tech | business | world. Read from the market's news source tag, else from its asset. */
 export function categoryOf(m) {
-  const tag = /\|\s*(crypto|finance|tech|business|world)\//i.exec(m.newsSource || '');
+  const tag = /\|\s*(crypto|finance|tech|business|world|sports)\//i.exec(m.newsSource || '');
   if (tag) return tag[1].toLowerCase();
   const a = String(m.asset || '').toUpperCase();
   if (!a) return 'world';
@@ -167,7 +169,7 @@ export function gauge(m) {
   </div>`;
 }
 
-const badgeText = (a) => (/^FED\d/.test(a) ? 'FED' : /^CPI\d/.test(a) ? 'CPI' : /^UNR\d/.test(a) ? 'JOBS' : /^QK\d$/.test(a) ? 'QUAKE' : String(a).slice(0, 4));
+const badgeText = (a) => (/^FED\d/.test(a) ? 'FED' : /^CPI\d/.test(a) ? 'CPI' : /^UNR\d/.test(a) ? 'JOBS' : /^QK\d$/.test(a) ? 'QUAKE' : /^SP[A-Z]\d/.test(a) ? 'MATCH' : String(a).slice(0, 4));
 /** Round badge for a market: the asset ticker, or a globe for questions with no price. */
 export const avatar = (m) =>
   `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(badgeText(m.asset)) : ico('globe', 20)}</span>`;

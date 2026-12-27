@@ -68,6 +68,7 @@ export function dataAsset(a) {
   let m;
   if ((m = /^FED(\d{4}-\d{2}-\d{2})$/.exec(a || ''))) return { type: 'fed', date: m[1], cls: 'data', name: `the Fed rate decision of ${fmtDay(m[1])}` };
   if ((m = /^(CPI|UNR)(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(a || ''))) return { type: m[1].toLowerCase(), month: m[2], cls: 'data', name: m[1] === 'CPI' ? `US inflation for ${fmtMonth(m[2])}` : `US unemployment for ${fmtMonth(m[2])}` };
+  if ((m = /^SP([HADGBSTRFP])(\d{5,10})$/.exec(a || ''))) return { type: 'sport', code: m[1], id: m[2], cls: 'data', name: 'football match data' };
   if ((m = /^QK([56])$/.exec(a || ''))) return { type: 'quake', mag: Number(m[1]), cls: 'data', name: `magnitude ${m[1]}+ earthquakes` };
   return null;
 }
@@ -125,7 +126,7 @@ export function parseYahooSpot(json) {
 
 // ------------------------------------------------------------------ curator logic (pure, tested offline)
 
-export const CATS = ['crypto', 'finance', 'tech', 'business', 'world'];
+export const CATS = ['crypto', 'finance', 'tech', 'business', 'world', 'sports'];
 const SLOT_HOURS = 4; // up to 6 markets a day, spread out
 export const MAX_PER_DAY = 6;
 export const MAX_PER_CAT = 2;
@@ -144,6 +145,9 @@ export const RSS = [
   { cat: 'business', outlet: 'bbc', url: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
   { cat: 'world', outlet: 'bbc', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
   { cat: 'world', outlet: 'aljazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml' },
+  { cat: 'sports', outlet: 'bbc', url: 'https://feeds.bbci.co.uk/sport/football/rss.xml' },
+  { cat: 'sports', outlet: 'skysports', url: 'https://www.skysports.com/rss/12040' },
+  { cat: 'sports', outlet: 'espn', url: 'https://www.espn.com/espn/rss/soccer/news' },
 ];
 
 /** Feeds for the public news page (headlines only, shown as links). */
@@ -163,6 +167,9 @@ export const NEWS_FEEDS = [
   { cat: 'world', source: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
   { cat: 'world', source: 'Al Jazeera', url: 'https://www.aljazeera.com/xml/rss/all.xml' },
   { cat: 'world', source: 'NPR World', url: 'https://feeds.npr.org/1004/rss.xml' },
+  { cat: 'sports', source: 'BBC Sport', url: 'https://feeds.bbci.co.uk/sport/football/rss.xml' },
+  { cat: 'sports', source: 'Sky Sports', url: 'https://www.skysports.com/rss/12040' },
+  { cat: 'sports', source: 'ESPN Football', url: 'https://www.espn.com/espn/rss/soccer/news' },
 ];
 
 const decode = (s) =>
@@ -218,11 +225,12 @@ const KEYWORDS = {
   business: /\b(companies|company|bank|banks|retail\w*|jobs|layoffs?|job cuts|merger|acquisition|acquires?|economy|economic|consumer|supply chain|tariffs?|trade|airlines?|carmaker|automaker|factory|exports?|imports?|ceo|profits?|revenue|bankrupt\w*|buybacks?|ban(?:ned)? on sale|sales? (?:banned))\b/i,
   world: /\b(war|ceasefire|truce|president|prime minister|election|military|army|troops|ukraine|russia|gaza|israel|iran|china|sudan|syria|iraq|lebanon|cuba|venezuela|un|nato|protests?|storms?|floods?|earthquake|explosion|killed|attack|sanctions?|diplomat\w*|summit|government)\b/i,
 };
-const CAT_ORDER = ['crypto', 'finance', 'tech', 'business', 'world'];
+const CAT_ORDER = ['crypto', 'finance', 'tech', 'business', 'world']; // sports items come only from sports feeds and are kept as they are
 
 /** Returns the item with the right topic, or null if it should not be shown. */
 export function classify(it) {
   const title = it.title || '';
+  if (it.cat === 'sports') return /\b(vs?\.?|beat|win|wins|goal|goals|transfer|sign|signs|signing|loan|deal|injur\w*|manager|coach|league|cup|match|derby|draw|defeat|victory|striker|midfielder|defender|goalkeeper|captain|fc|united|city)\b/i.test(title) ? it : null;
   const flat = (x) => String(x || '').replace(/west bank/gi, 'westbank');
   const text = flat(`${title} ${it.summary || ''}`);
   if (JUNK.test(title)) return null;
@@ -355,6 +363,7 @@ export const WATCH = {
   tech: ['above:NVDA', 'below:AAPL', 'above:MSFT', 'rel:NVDA:NDX', 'rel:AAPL:MSFT', 'above:GOOGL', 'rel:META:GOOGL', 'above:META', 'rel:NVDA:TSLA', 'move:NVDA'],
   business: ['above:AMZN', 'below:TSLA', 'above:OIL', 'rel:TSLA:NDX', 'rel:AMZN:AAPL', 'below:OIL', 'rel:OIL:GOLD', 'above:TSLA', 'move:AMZN'],
   world: ['below:OIL', 'above:GOLD', 'rel:GOLD:SPX', 'above:VIX', 'below:DXY', 'rel:OIL:GOLD', 'above:OIL', 'below:GOLD', 'move:OIL'],
+  sports: [],
 };
 export const CRYPTO_PROXY = ['above:ADA', 'rel:AVAX:SOL', 'below:SOL', 'above:LINK', 'rel:DOT:ADA', 'above:BNB', 'rel:SHIB:BONK', 'above:BTC', 'rel:ETH:BTC', 'below:ETH', 'rel:SOL:ETH', 'above:XRP', 'rel:DOGE:BTC', 'above:SUI', 'below:BTC', 'move:BONK', 'above:LTC', 'rel:NEAR:AVAX'];
 
@@ -553,6 +562,11 @@ const isoSec = (s) => new Date(s * 1000).toISOString().slice(0, 19);
 export async function dataValueAt(d, ts, f = {}) {
   const text = f.text || getText;
   const json = f.json || getJson;
+  if (d.type === 'sport') {
+    const [lg, athlete = ''] = String(f.asset2 || '').split(':');
+    if (!LEAGUES[lg]) throw new Error(`unknown league ${lg}`);
+    return sportStat(d.code, await json(espn(LEAGUES[lg], 'summary', `event=${d.id}`)), athlete);
+  }
   if (d.type === 'fed') {
     const v = fedValue(parseFredCsv(await text(fredUrl('DFEDTARU', addDays(d.date, -40)))), d.date);
     return { price: v, evidence: `FRED DFEDTARU (Fed target range, upper limit) = ${v}% on ${addDays(d.date, 1)}` };
@@ -661,8 +675,170 @@ export function dataMarkets(topic, macro, nowSec, title, cat, outlet) {
 
 /** A data market is a duplicate when the same question already exists (dates are part of the asset; quakes repeat daily). */
 export function isDataDuplicate(m, markets, nowSec) {
+  const sport = /^SP/.test(m.asset);
   return markets.some((x) => x.asset === m.asset && Boolean(x.yesIfBelow) === Boolean(m.yesIfBelow) && Number(x.kind) === 0
-    && (!/^QK/.test(m.asset) || Number(x.resolveAfter) > nowSec - 12 * 3600));
+    && (!/^QK/.test(m.asset) || Number(x.resolveAfter) > nowSec - 12 * 3600)
+    && (!sport || (x.asset2 === m.asset2 && BigInt(x.targetPrice) === BigInt(m.targetPrice))));
+}
+
+// ------------------------------------------------------------------ football: match markets settled from live match data (ESPN public JSON)
+
+export const LEAGUES = { EPL: 'eng.1', LAL: 'esp.1', BUN: 'ger.1', SEA: 'ita.1', LI1: 'fra.1', MLS: 'usa.1', ERE: 'ned.1', POR: 'por.1' };
+const espn = (slug, what, q) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/${what}?${q}`;
+const ymd = (ts) => isoDay(ts).replaceAll('-', '');
+const MATCH_SECONDS = 3.5 * 3600; // kickoff to a safe full-time reading
+
+/** Upcoming fixtures from one ESPN scoreboard response (state "pre" only). */
+export function parseScoreboard(json, league, nowSec) {
+  const out = [];
+  for (const ev of json?.events || []) {
+    const comp = ev?.competitions?.[0];
+    const home = comp?.competitors?.find((c) => c.homeAway === 'home')?.team?.displayName;
+    const away = comp?.competitors?.find((c) => c.homeAway === 'away')?.team?.displayName;
+    const ts = Math.floor(Date.parse(ev?.date || comp?.date || '') / 1000);
+    if (!/^\d{5,10}$/.test(String(ev?.id)) || !home || !away || !Number.isFinite(ts)) continue;
+    if ((comp?.status?.type?.state || ev?.status?.type?.state) !== 'pre') continue;
+    if (ts < nowSec + 1800 || ts > nowSec + 3 * DAY) continue;
+    out.push({ id: String(ev.id), league, home: String(home).slice(0, 40), away: String(away).slice(0, 40), ts });
+  }
+  return out;
+}
+
+const FWD = /^(F|FW|CF|ST|SS|LF|RF|LW|RW|AM|CAM)$/i;
+/** Likely scorers from a published line-up (starters in attacking positions, at most two per team). */
+export function parseLineup(json) {
+  const out = [];
+  for (const side of json?.rosters || []) {
+    const picks = (side.roster || []).filter((p) => p.starter && FWD.test(p.position?.abbreviation || '') && p.athlete?.id && p.athlete?.displayName).slice(0, 2);
+    for (const p of picks) out.push({ id: String(p.athlete.id), name: String(p.athlete.displayName).slice(0, 40), team: String(side.team?.displayName || '').slice(0, 40) });
+  }
+  return out;
+}
+
+export async function loadFixtures({ json = getJson, nowSec = Math.floor(Date.now() / 1000), log = console.log } = {}) {
+  const out = [];
+  const range = `${ymd(nowSec)}-${ymd(nowSec + 3 * DAY)}`;
+  await Promise.all(Object.entries(LEAGUES).map(async ([code, slug]) => {
+    try { out.push(...parseScoreboard(await json(espn(slug, 'scoreboard', `dates=${range}&limit=100`)), code, nowSec)); } catch (e) { log(`  fixtures ${code}: ${String(e.message).split('\n')[0]}`); }
+  }));
+  out.sort((a, b) => a.ts - b.ts);
+  const top = out.slice(0, 40);
+  for (const f of top.filter((x) => x.ts < nowSec + 2 * 3600)) { // line-ups appear about an hour before kickoff
+    try { f.players = parseLineup(await json(espn(LEAGUES[f.league], 'summary', `event=${f.id}`))); } catch { /* no line-up yet */ }
+  }
+  return top;
+}
+
+const SPORT_NOTE = 'Data: ESPN public match data. Full time means 90 minutes plus stoppage time. The keeper posts the numbers as evidence and anyone can dispute within the dispute window. If the match data is not published within 7 days (or the match is postponed) the market is voided and everyone is refunded.';
+
+/** Every market one fixture can offer. `code` is the statistic the keeper will read (see sportStat). */
+export function sportMarkets(f, nowSec, title = '', outlet = 'espn') {
+  const out = [];
+  const seed = Number(f.id) % 3;
+  const close = f.ts;
+  const res = f.ts + MATCH_SECONDS;
+  const newsSource = `Phorva AI curator | ${isoDay(nowSec)} | sports/${outlet} | ${title || `${f.home} vs ${f.away}`}`.slice(0, 690);
+  const mk = (code, tag, question, rule, n, below = false, athlete = '') => out.push({
+    newsSource, asset: `SP${code}${f.id}`, asset2: athlete ? `${f.league}:${athlete}`.slice(0, 16) : f.league, kind: 0, baselinePrice: 0n, baselinePrice2: 0n,
+    targetPrice: BigInt(n) * 100_000_000n, yesIfBelow: below, closeTime: BigInt(close), resolveAfter: BigInt(Math.floor(res)),
+    question: `${tag}: ${question}`.slice(0, 270), resolutionRule: `${rule} ${SPORT_NOTE}`.slice(0, 690),
+  });
+  const vs = `${f.home} vs ${f.away}`;
+  mk('H', 'Match result', `will ${f.home} beat ${f.away}?`, `YES if ${f.home} win ${vs} (more goals than ${f.away} at full time). A draw or an ${f.away} win is NO.`, 1);
+  mk('A', 'Match result', `will ${f.away} win away at ${f.home}?`, `YES if ${f.away} win ${vs} (more goals than ${f.home} at full time). A draw or a ${f.home} win is NO.`, 1);
+  mk('D', 'Match result', `will ${f.home} and ${f.away} draw?`, `YES if ${vs} ends level at full time. Any winner is NO.`, 1, true);
+  const g = [3, 4, 3][seed];
+  mk('G', 'Goals', `will ${vs} have ${g} or more goals?`, `YES if the two teams score ${g} or more goals in total at full time (own goals count).`, g);
+  mk('B', 'Both teams score', `will both ${f.home} and ${f.away} score?`, `YES if ${f.home} and ${f.away} each score at least 1 goal at full time.`, 1);
+  const s = [22, 24, 26][seed];
+  mk('S', 'Shots', `will ${vs} have ${s} or more shots combined?`, `YES if the total shots of both teams in ${vs} (shots on and off target, from the ESPN match statistics) is ${s} or more.`, s);
+  const t = [7, 8, 9][seed];
+  mk('T', 'Shots on target', `will ${vs} have ${t} or more shots on target combined?`, `YES if the total shots on target of both teams in ${vs} is ${t} or more.`, t);
+  mk('R', 'Red card', `will a player be sent off in ${vs}?`, `YES if at least 1 red card is shown (straight red or second yellow) in ${vs}.`, 1);
+  mk('F', 'First-half substitution', `will a substitution be made before half-time in ${vs}?`, `YES if at least 1 substitution is made in the first half (before half-time) of ${vs}.`, 1);
+  for (const p of (f.players || []).slice(0, 4)) {
+    mk('P', 'Anytime scorer', `will ${p.name} score for ${p.team} in ${vs}?`, `YES if ${p.name} scores at least 1 goal (own goals do not count) in ${vs}. If ${p.name} does not play, the answer is NO.`, 1, false, p.id);
+  }
+  return out;
+}
+
+/** Ready-made drafts for the website's Create page (it only displays them and sends the transaction). */
+export function buildFixtureBoard(fixtures, nowSec) {
+  const list = (fixtures || []).slice(0, 24).map((f) => ({
+    id: f.id, league: f.league, home: f.home, away: f.away, ts: f.ts,
+    drafts: sportMarkets(f, nowSec).map((m) => ({ asset: m.asset, asset2: m.asset2, question: m.question, rule: m.resolutionRule, target: String(m.targetPrice), below: m.yesIfBelow, close: Number(m.closeTime), resolve: Number(m.resolveAfter) })),
+  }));
+  return list.length ? { updated: nowSec, fixtures: list } : null;
+}
+
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\bman (?:utd|united)\b/g, 'manchester united').replace(/\bman city\b/g, 'manchester city').replace(/\bspurs\b/g, 'tottenham').replace(/\bwolves\b/g, 'wolverhampton').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ');
+const GENERIC = new Set(['united', 'city', 'real', 'athletic', 'sporting', 'club', 'football', 'town', 'rovers', 'borussia', 'inter', 'atletico', 'olympique', 'saint', 'fc']);
+/** Fixtures whose team is named in a headline (e.g. "Man United's January targets" -> Manchester United's next match). */
+export function fixturesForHeadline(title, fixtures) {
+  const t = ` ${norm(title)} `;
+  return fixtures.filter((f) => [f.home, f.away].some((team) => {
+    const n = norm(team);
+    if (t.includes(` ${n} `)) return true;
+    return n.split(' ').some((w) => w.length >= 6 && !GENERIC.has(w) && t.includes(` ${w} `));
+  }));
+}
+
+/** Evidence from one ESPN match summary: { ok, home, away, goals, ... } or throws while the match is not final. */
+export function readSummary(json) {
+  const comp = json?.header?.competitions?.[0];
+  const st = comp?.status?.type;
+  if (!comp || !st) throw new Error('espn: no match header');
+  if (st.state !== 'post' || st.completed === false) throw new Error(`espn: match not finished (${st.state || '?'})`);
+  if (/extra|pen|shootout/i.test(`${st.description || ''} ${st.detail || ''}`)) throw new Error('espn: extra time or penalties, not settled automatically');
+  const side = (ha) => comp.competitors?.find((c) => c.homeAway === ha);
+  const home = Number(side('home')?.score), away = Number(side('away')?.score);
+  if (!Number.isInteger(home) || !Number.isInteger(away)) throw new Error('espn: no final score');
+  const key = Array.isArray(json.keyEvents) ? json.keyEvents : [];
+  const kind = (e) => `${e?.type?.text || ''} ${e?.type?.type || ''}`.toLowerCase();
+  const isGoal = (e) => (e.scoringPlay === true || /goal|penalty - scored|penalty scored/.test(kind(e))) && !/no goal|disallow|cancel|missed|saved/.test(kind(e));
+  const stat = (name) => {
+    const vals = (json.boxscore?.teams || []).map((t) => (t.statistics || []).find((s) => String(s.name).toLowerCase() === name.toLowerCase()));
+    return vals.length >= 2 && vals.every((v) => v && Number.isFinite(Number(v.displayValue ?? v.value))) ? vals.reduce((a, v) => a + Number(v.displayValue ?? v.value), 0) : null;
+  };
+  return { home, away, key, kind, isGoal, stat, goals: home + away };
+}
+
+/** The number a statistic code stands for in a finished match (home/away are 0 or 1 stat names, see sportMarkets). */
+export function sportStat(code, json, athleteId = '') {
+  const r = readSummary(json);
+  switch (code) {
+    case 'H': return { price: r.home - r.away, evidence: `ESPN final score ${r.home}-${r.away} (home minus away = ${r.home - r.away})` };
+    case 'A': return { price: r.away - r.home, evidence: `ESPN final score ${r.home}-${r.away} (away minus home = ${r.away - r.home})` };
+    case 'D': return { price: Math.abs(r.home - r.away), evidence: `ESPN final score ${r.home}-${r.away}` };
+    case 'G': return { price: r.goals, evidence: `ESPN final score ${r.home}-${r.away}: ${r.goals} goals` };
+    case 'B': return { price: Math.min(r.home, r.away), evidence: `ESPN final score ${r.home}-${r.away}` };
+    case 'S': case 'T': {
+      const n = r.stat(code === 'S' ? 'totalShots' : 'shotsOnTarget');
+      if (n === null) throw new Error('espn: shot statistics not published yet');
+      return { price: n, evidence: `ESPN match statistics: ${code === 'S' ? 'total shots' : 'shots on target'} (both teams) = ${n}` };
+    }
+    case 'R': {
+      let n = r.stat('redCards');
+      if (n === null) {
+        if (!r.key.some((e) => /card/.test(r.kind(e)))) throw new Error('espn: card data not published');
+        n = r.key.filter((e) => /red card/.test(r.kind(e))).length;
+      }
+      return { price: n, evidence: `ESPN: ${n} red card(s) in the match` };
+    }
+    case 'F': {
+      const subs = r.key.filter((e) => /substitution/.test(r.kind(e)));
+      if (!subs.length) throw new Error('espn: substitution data not published');
+      const first = subs.filter((e) => (e.period?.number ? e.period.number === 1 : Number(e.clock?.value) <= 2820)).length;
+      return { price: first, evidence: `ESPN: ${first} first-half substitution(s) out of ${subs.length}` };
+    }
+    case 'P': {
+      const goals = r.key.filter((e) => r.isGoal(e));
+      if (goals.length !== r.goals) throw new Error(`espn: goal events (${goals.length}) do not match the score (${r.goals}) yet`);
+      const n = goals.filter((e) => !/own goal/.test(r.kind(e)) && String(e.participants?.[0]?.athlete?.id) === String(athleteId)).length;
+      return { price: n, evidence: `ESPN: player ${athleteId} scored ${n} goal(s)` };
+    }
+    default: throw new Error(`unknown football statistic ${code}`);
+  }
 }
 
 // --- reading what is already on chain
@@ -693,7 +869,7 @@ export function isDuplicate(spec, horizon, markets, nowSec) {
  * Choose at most one market to publish now. deps.headlines() -> [{ cat, outlet, title }], deps.spot(symbols) -> {SYM: price}.
  * Returns { market, cat, title, outlet, spec, horizon } or { skip: reason }.
  */
-export async function planMarket({ nowSec, markets, keeper, headlines, spot, macro = null, maxAttempts = 16 }) {
+export async function planMarket({ nowSec, markets, keeper, headlines, spot, macro = null, fixtures = [], maxAttempts = 16 }) {
   const day = new Date(nowSec * 1000);
   const today = day.toISOString().slice(0, 10);
   const mine = markets.filter((m) => m.creator.toLowerCase() === keeper.toLowerCase()).map((m) => ({ m, p: parseCurator(m) })).filter((x) => x.p);
@@ -727,6 +903,22 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, mac
     return null;
   }
 
+  const sportsToday = todays.filter((x) => /^SP/.test(x.m.asset)).length;
+  /** Match markets for fixtures (the ones a headline names first), one new market per call. */
+  function trySport(list, title, outlet) {
+    if (sportsToday >= 3) return null;
+    for (const f of list) {
+      const offers = sportMarkets(f, nowSec, title, outlet);
+      const have = new Set(markets.filter((x) => x.asset?.endsWith(f.id) && /^SP/.test(x.asset)).map((x) => x.asset[2]));
+      const fresh = shuffled(offers.filter((o) => !have.has(o.asset[2]) || o.asset[2] === 'P'), dayIndex * 11 + todays.length + Number(f.id) % 97);
+      for (const market of fresh) {
+        if (isDataDuplicate(market, markets, nowSec) || validateMarket(market, nowSec)) continue;
+        return { market, cat: 'sports', title: title || `${f.home} vs ${f.away}`, outlet, spec: `sport:${market.asset}`, horizon: Number(market.resolveAfter) - nowSec };
+      }
+    }
+    return null;
+  }
+
   async function tryCandidates(specs, cat, title, outlet) {
     for (const horizon of horizons) {
       const order = shuffled(specs, dayIndex * 31 + todays.length * 7 + horizon).map((spec, i) => ({ spec, i })).sort((a, b) => wear(a.spec) - wear(b.spec) || a.i - b.i).map((x) => x.spec);
@@ -755,6 +947,16 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, mac
   // tradable right now (nights, weekends) does pass 2 allow the crypto proxy, so the day still reaches 5+ markets.
   for (const proxy of [false, true]) {
     for (const cat of rankCategories(counts, dayIndex)) {
+      if (cat === 'sports') {
+        if (proxy) continue;
+        for (const h of all.filter((x) => x.cat === 'sports').slice(0, 20)) {
+          const r = trySport(fixturesForHeadline(h.title, fixtures), h.title, h.outlet);
+          if (r) return r;
+        }
+        const r = trySport(shuffled(fixtures, dayIndex * 5 + todays.length), '', 'espn');
+        if (r) return r;
+        continue;
+      }
       for (const h of all.filter((x) => x.cat === cat).slice(0, 12)) {
         if (!proxy) {
           const dt = dataTopicsFor(h.title);
@@ -771,7 +973,7 @@ export async function planMarket({ nowSec, markets, keeper, headlines, spot, mac
         if (r) return r;
       }
       // no usable headline for this category: a clearly labelled market-watch market keeps the day moving
-      for (const spec of shuffled(proxy ? CRYPTO_PROXY : WATCH[cat], dayIndex * 17 + todays.length).sort((a, b) => wear(a) - wear(b))) {
+      for (const spec of shuffled(proxy ? CRYPTO_PROXY : WATCH[cat] || [], dayIndex * 17 + todays.length).sort((a, b) => wear(a) - wear(b))) {
         const r = await tryCandidates([spec], cat, stamp(spec), 'market-watch');
         if (r) return r;
       }
@@ -811,7 +1013,7 @@ export async function priceAt(asset, ts, opts = {}) {
   const maxAge = opts.maxAge ?? MAX_SAMPLE_AGE;
   const maxGap = opts.maxGap ?? MAX_SOURCE_GAP;
   const dat = dataAsset(asset);
-  if (dat) return dataValueAt(dat, ts, opts.fetchers);
+  if (dat) return dataValueAt(dat, ts, { ...(opts.fetchers || {}), asset2: opts.asset2 });
   const a = ASSETS[asset];
   if (!a) throw new Error(`unsupported asset ${asset}`);
   if (a.yh) {
@@ -904,7 +1106,7 @@ export function pushCommands(repo, token, files = ['prices.json']) {
 }
 
 /** Force-push prices.json to the `data` branch from a throwaway repo. Never throws; never logs the token. */
-export async function publishBoard(board, { env = process.env, run = promisify(execFile), log = console.log, news = null } = {}) {
+export async function publishBoard(board, { env = process.env, run = promisify(execFile), log = console.log, news = null, fixtureBoard = null } = {}) {
   if (!board) return false;
   const file = env.PRICES_FILE;
   if (file) { try { writeFileSync(file, JSON.stringify(board)); } catch (e) { log(`  board: could not write ${file}: ${e.message}`); } }
@@ -919,6 +1121,7 @@ export async function publishBoard(board, { env = process.env, run = promisify(e
     await writeFile(join(dir, 'prices.json'), JSON.stringify(board));
     const files = ['prices.json'];
     if (news) { await writeFile(join(dir, 'news.json'), JSON.stringify(news)); files.push('news.json'); }
+    if (fixtureBoard) { await writeFile(join(dir, 'fixtures.json'), JSON.stringify(fixtureBoard)); files.push('fixtures.json'); }
     for (const args of pushCommands(repo, token, files)) {
       await run('git', args, { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
     }
@@ -1023,6 +1226,8 @@ async function main() {
   }
 
   const warned = new Set();
+  let fixtures = null;
+  let fixturesAt = 0;
   let lastBoard = 0;
   let lastNews = null;
   let lastNewsAt = 0;
@@ -1037,7 +1242,8 @@ async function main() {
         const fresh = await fetchNews().catch(() => null);
         if (fresh) lastNews = fresh; // never replace good news with nothing
       }
-      await publishBoard(await buildBoard(), { news: lastNews });
+      if (!fixtures || Date.now() - fixturesAt > 20 * 60_000) { fixturesAt = Date.now(); const fx = await loadFixtures().catch(() => null); if (fx) fixtures = fx; }
+      await publishBoard(await buildBoard(), { news: lastNews, fixtureBoard: buildFixtureBoard(fixtures, Math.floor(Date.now() / 1000)) });
     } catch (e) { console.log(`  price board: ${String(e.message).split('\n')[0]}`); }
   }
 
@@ -1072,7 +1278,7 @@ async function main() {
         }
         return;
       }
-      const a1 = await priceAt(m.asset, ts);
+      const a1 = await priceAt(m.asset, ts, { asset2: m.asset2 });
       let yes;
       let text;
       if (m.kind === 0) {
@@ -1110,7 +1316,8 @@ async function main() {
     if (bal < MIN_KEEPER_BALANCE) return console.log(`curator: keeper balance ${bal} tBNB is below ${MIN_KEEPER_BALANCE}, skipping`);
     const nowSec = Number((await publicClient.getBlock()).timestamp);
     if (!macro || Date.now() - macroAt > 6 * 3600_000) { macroAt = Date.now(); const fresh = await loadMacro({ nowSec }).catch(() => null); if (fresh && Object.keys(fresh).length) macro = fresh; }
-    const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot, macro });
+    if (!fixtures || Date.now() - fixturesAt > 20 * 60_000) { fixturesAt = Date.now(); const fx = await loadFixtures({ nowSec }).catch(() => null); if (fx) fixtures = fx; }
+    const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot, macro, fixtures: fixtures || [] });
     if (plan.skip) return console.log(`curator: ${plan.skip}`);
     const { question, resolutionRule, ...rest } = plan.market;
     console.log(`curator: publishing [${plan.cat}] "${question}" (${plan.outlet}: "${plan.title}")`);

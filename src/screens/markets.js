@@ -123,6 +123,7 @@ function ruleHint(m) {
   else if (k === 2) line = `${esc(assetName(m.asset))} moves at least ${esc(String(Number(m.targetPrice) / 100))}% from $${esc(String(Number(m.baselinePrice) / 1e8))}, up or down`;
   else if (dataSeries(m.asset)) {
     const d = dataSeries(m.asset);
+    if (d.plain) return `<p class="hint">Settled automatically from live match data (ESPN). The resolver posts the numbers as evidence and anyone can dispute them. If the data is not published within 7 days everyone is refunded.${isCurator(m) ? ' Published by the Phorva AI curator.' : ''}</p>`;
     const t = Number(m.targetPrice) / 1e8;
     line = `the official figure (${esc(d.name)}) is ${m.yesIfBelow ? 'below' : 'at or above'} ${esc(String(t))}${d.unit === 'pct' ? '%' : ''}`;
     return `<p class="hint">Settled automatically from public data: YES if ${line}. Source: ${esc(d.src)}, read ${at}. If the number is not published within 7 days everyone is refunded.${isCurator(m) ? ' Published by the Phorva AI curator from live news.' : ''}</p>`;
