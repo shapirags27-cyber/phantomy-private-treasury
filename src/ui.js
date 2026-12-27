@@ -167,9 +167,10 @@ export function gauge(m) {
   </div>`;
 }
 
+const badgeText = (a) => (/^FED\d/.test(a) ? 'FED' : /^CPI\d/.test(a) ? 'CPI' : /^UNR\d/.test(a) ? 'JOBS' : /^QK\d$/.test(a) ? 'QUAKE' : String(a).slice(0, 4));
 /** Round badge for a market: the asset ticker, or a globe for questions with no price. */
 export const avatar = (m) =>
-  `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(String(m.asset).slice(0, 4)) : ico('globe', 20)}</span>`;
+  `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(badgeText(m.asset)) : ico('globe', 20)}</span>`;
 
 // ---------------------------------------------------------------- bottom sheet / modal
 let drawer = null;
