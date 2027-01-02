@@ -40,6 +40,8 @@ export const ico = (name, size = 18) =>
   `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 
 // ---------------------------------------------------------------- market categories
+/** Football markets stay hidden until one has settled from real ESPN data on the live keeper. */
+export const SPORTS_ON = false;
 export const CATS = [
   ['all', 'All'],
   ['crypto', 'Crypto'],
@@ -47,6 +49,7 @@ export const CATS = [
   ['tech', 'Tech'],
   ['business', 'Business'],
   ['world', 'World'],
+  ...(SPORTS_ON ? [['sports', 'Sports']] : []),
 ];
 export const CAT_LABEL = Object.fromEntries(CATS);
 const CRYPTO = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR', 'SHIB', 'BONK'];
@@ -58,11 +61,22 @@ const NAMES = {
   NVDA: 'Nvidia', AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet', AMZN: 'Amazon', META: 'Meta', TSLA: 'Tesla',
   SPX: 'S&P 500', NDX: 'Nasdaq', GOLD: 'Gold', OIL: 'Brent oil', DXY: 'US dollar index', US10Y: 'US 10y yield', VIX: 'VIX',
 };
-export const assetName = (sym) => NAMES[String(sym || '').toUpperCase()] || String(sym || '');
+const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** Data series the keeper settles from public numbers (Fed decision, CPI, jobs, earthquakes) instead of a price. */
+export function dataSeries(sym) {
+  const a = String(sym || '');
+  let m;
+  if ((m = /^FED(\d{4})-(\d{2})-(\d{2})$/.exec(a))) return { name: `Fed decision, ${MON[+m[2] - 1]} ${+m[3]}`, unit: 'pct', src: 'FRED (St. Louis Fed)' };
+  if ((m = /^(CPI|UNR)(\d{4})-(\d{2})$/.exec(a))) return { name: `${m[1] === 'CPI' ? 'US inflation' : 'US unemployment'}, ${MON[+m[3] - 1]} ${m[2]}`, unit: 'pct', src: 'FRED (St. Louis Fed)' };
+  if (/^SP[HADGBSTRFP]\d{5,10}$/.test(a)) return { name: 'Football match data', unit: 'match', src: 'ESPN match data', plain: true };
+  if ((m = /^QK([56])$/.exec(a))) return { name: `Magnitude ${m[1]}+ earthquakes`, unit: 'count', src: 'the USGS earthquake catalog' };
+  return null;
+}
+export const assetName = (sym) => NAMES[String(sym || '').toUpperCase()] || dataSeries(sym)?.name || String(sym || '');
 
 /** crypto | finance | tech | business | world. Read from the market's news source tag, else from its asset. */
 export function categoryOf(m) {
-  const tag = /\|\s*(crypto|finance|tech|business|world)\//i.exec(m.newsSource || '');
+  const tag = /\|\s*(crypto|finance|tech|business|world|sports)\//i.exec(m.newsSource || '');
   if (tag) return tag[1].toLowerCase();
   const a = String(m.asset || '').toUpperCase();
   if (!a) return 'world';
@@ -157,9 +171,10 @@ export function gauge(m) {
   </div>`;
 }
 
+const badgeText = (a) => (/^FED\d/.test(a) ? 'FED' : /^CPI\d/.test(a) ? 'CPI' : /^UNR\d/.test(a) ? 'JOBS' : /^QK\d$/.test(a) ? 'QUAKE' : /^SP[A-Z]\d/.test(a) ? 'MATCH' : String(a).slice(0, 4));
 /** Round badge for a market: the asset ticker, or a globe for questions with no price. */
 export const avatar = (m) =>
-  `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(String(m.asset).slice(0, 4)) : ico('globe', 20)}</span>`;
+  `<span class="av cat-${categoryOf(m)}" aria-hidden="true">${m.asset ? esc(badgeText(m.asset)) : ico('globe', 20)}</span>`;
 
 // ---------------------------------------------------------------- bottom sheet / modal
 let drawer = null;

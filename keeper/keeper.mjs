@@ -683,6 +683,8 @@ export function isDataDuplicate(m, markets, nowSec) {
 
 // ------------------------------------------------------------------ football: match markets settled from live match data (ESPN public JSON)
 
+/** Football markets are off unless the keeper runs with SPORTS=1 (turn on once real ESPN data has been checked). */
+export const SPORTS_ON = process.env.SPORTS === '1';
 export const LEAGUES = { EPL: 'eng.1', LAL: 'esp.1', BUN: 'ger.1', SEA: 'ita.1', LI1: 'fra.1', MLS: 'usa.1', ERE: 'ned.1', POR: 'por.1' };
 const espn = (slug, what, q) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/${what}?${q}`;
 const ymd = (ts) => isoDay(ts).replaceAll('-', '');
@@ -1242,7 +1244,7 @@ async function main() {
         const fresh = await fetchNews().catch(() => null);
         if (fresh) lastNews = fresh; // never replace good news with nothing
       }
-      if (!fixtures || Date.now() - fixturesAt > 20 * 60_000) { fixturesAt = Date.now(); const fx = await loadFixtures().catch(() => null); if (fx) fixtures = fx; }
+      if (SPORTS_ON && (!fixtures || Date.now() - fixturesAt > 20 * 60_000)) { fixturesAt = Date.now(); const fx = await loadFixtures().catch(() => null); if (fx) fixtures = fx; }
       await publishBoard(await buildBoard(), { news: lastNews, fixtureBoard: buildFixtureBoard(fixtures, Math.floor(Date.now() / 1000)) });
     } catch (e) { console.log(`  price board: ${String(e.message).split('\n')[0]}`); }
   }
@@ -1316,7 +1318,7 @@ async function main() {
     if (bal < MIN_KEEPER_BALANCE) return console.log(`curator: keeper balance ${bal} tBNB is below ${MIN_KEEPER_BALANCE}, skipping`);
     const nowSec = Number((await publicClient.getBlock()).timestamp);
     if (!macro || Date.now() - macroAt > 6 * 3600_000) { macroAt = Date.now(); const fresh = await loadMacro({ nowSec }).catch(() => null); if (fresh && Object.keys(fresh).length) macro = fresh; }
-    if (!fixtures || Date.now() - fixturesAt > 20 * 60_000) { fixturesAt = Date.now(); const fx = await loadFixtures({ nowSec }).catch(() => null); if (fx) fixtures = fx; }
+    if (SPORTS_ON && (!fixtures || Date.now() - fixturesAt > 20 * 60_000)) { fixturesAt = Date.now(); const fx = await loadFixtures({ nowSec }).catch(() => null); if (fx) fixtures = fx; }
     const plan = await planMarket({ nowSec, markets, keeper: account.address, headlines, spot, macro, fixtures: fixtures || [] });
     if (plan.skip) return console.log(`curator: ${plan.skip}`);
     const { question, resolutionRule, ...rest } = plan.market;

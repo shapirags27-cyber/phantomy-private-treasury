@@ -1,6 +1,6 @@
 import { state, esc, read, pub, tx, write, encryptPosition, preparePosition, decryptHandles, fmt, parseAmount, friendly, notify, when, same, STATUS, cached, secret, unveil, reveil } from '../core.js';
 import { refresh } from './util.js';
-import { ico, CATS, categoryOf, catChip, assetName, isCurator, isEmptyVoid, sortMarkets, splitBar } from '../ui.js';
+import { ico, CATS, categoryOf, catChip, assetName, dataSeries, isCurator, isEmptyVoid, sortMarkets, splitBar } from '../ui.js';
 
 export function loadMarkets() {
   return cached(`markets:${state.account || ''}`, 5000, async () => {
@@ -79,7 +79,7 @@ export function detailHtml({ id, m, mine }) {
     status === 'Voided'
       ? '<span class="tag status-Voided" title="No one won or the market was cancelled; stakes are returned">Refunded</span>'
       : `<span class="tag status-${status}">${status}</span>`;
-  const ai = isCurator(m) ? `<span class="tag ai">${ico('spark', 13)}Phorva AI curator</span>` : '';
+  const ai = isCurator(m) ? `<span class="tag ai">${ico('spark', 13)}Automated curator</span>` : '';
   const asset = m.asset ? `<span class="tag">${esc(assetName(m.asset))}${Number(m.kind) === 1 && m.asset2 ? ` vs ${esc(assetName(m.asset2))}` : ''}</span>` : '';
 
   return `<article class="card market" data-id="${id}">
@@ -121,8 +121,14 @@ function ruleHint(m) {
   let line;
   if (k === 1) line = `${esc(assetName(m.asset))} beats ${esc(assetName(m.asset2))} in percentage change since creation`;
   else if (k === 2) line = `${esc(assetName(m.asset))} moves at least ${esc(String(Number(m.targetPrice) / 100))}% from $${esc(String(Number(m.baselinePrice) / 1e8))}, up or down`;
-  else line = `${esc(assetName(m.asset))} ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))}`;
-  const ai = isCurator(m) ? ' Published by the Phorva AI curator from live news.' : '';
+  else if (dataSeries(m.asset)) {
+    const d = dataSeries(m.asset);
+    if (d.plain) return `<p class="hint">Settled automatically from live match data (ESPN). The resolver posts the numbers as evidence and anyone can dispute them. If the data is not published within 7 days everyone is refunded.${isCurator(m) ? ' Published by the automated curator.' : ''}</p>`;
+    const t = Number(m.targetPrice) / 1e8;
+    line = `the official figure (${esc(d.name)}) is ${m.yesIfBelow ? 'below' : 'at or above'} ${esc(String(t))}${d.unit === 'pct' ? '%' : ''}`;
+    return `<p class="hint">Settled automatically from public data: YES if ${line}. Source: ${esc(d.src)}, read ${at}. If the number is not published within 7 days everyone is refunded.${isCurator(m) ? ' Published by the automated curator from live news.' : ''}</p>`;
+  } else line = `${esc(assetName(m.asset))} ${m.yesIfBelow ? 'below' : 'at or above'} $${esc(String(Number(m.targetPrice) / 1e8))}`;
+  const ai = isCurator(m) ? ' Published by the automated curator from live news.' : '';
   return `<p class="hint">Settled automatically from live prices: YES if ${line}, measured ${at}.${ai}</p>`;
 }
 

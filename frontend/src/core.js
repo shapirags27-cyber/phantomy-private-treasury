@@ -114,17 +114,68 @@ export function friendly(e) {
 // ---------------------------------------------------------------- wallet
 
 let provider = null;
-function discoverProvider() {
+const WALLET_KEY = 'pv-wallet';
+const lsGet = () => { try { return localStorage.getItem(WALLET_KEY); } catch { return null; } };
+const lsSet = (v) => { try { localStorage.setItem(WALLET_KEY, v); } catch { /* ignore */ } };
+
+/** Every wallet the browser offers: EIP-6963 announcements plus the classic window.ethereum (Mises, Trust, Coinbase, Brave, MetaMask...). */
+function discoverWallets() {
   return new Promise((resolve) => {
-    const found = [];
-    const onAnnounce = (e) => found.push(e.detail);
+    const found = new Map();
+    const add = (id, name, p) => { if (p && ![...found.values()].some((w) => w.provider === p)) found.set(id, { id, name, provider: p }); };
+    const onAnnounce = (e) => { const d = e.detail; if (d?.provider) add(d.info?.rdns || d.info?.name || `w${found.size}`, d.info?.name || 'Wallet', d.provider); };
     window.addEventListener('eip6963:announceProvider', onAnnounce);
     window.dispatchEvent(new Event('eip6963:requestProvider'));
-    setTimeout(() => {
-      window.removeEventListener('eip6963:announceProvider', onAnnounce);
-      const mm = found.find((p) => p.info?.rdns?.startsWith('io.metamask'));
-      resolve(mm ? mm.provider : window.ethereum || null);
-    }, 300);
+    const injected = () => {
+      const eth = window.ethereum;
+      if (!eth) return;
+      const list = Array.isArray(eth.providers) && eth.providers.length ? eth.providers : [eth];
+      for (const p of list) add(`injected:${labelOf(p)}`, labelOf(p), p);
+    };
+    // mobile browsers (Mises, Trust, Coinbase...) can inject the wallet a moment after load, so wait up to 2.5 s
+    let waited = 0;
+    const tick = () => {
+      injected();
+      waited += 250;
+      if (found.size || waited >= 2500) {
+        window.removeEventListener('eip6963:announceProvider', onAnnounce);
+        resolve([...found.values()]);
+      } else setTimeout(tick, 250);
+    };
+    setTimeout(tick, 300);
+  });
+}
+function labelOf(p) {
+  if (p.isMises) return 'Mises Wallet';
+  if (p.isBraveWallet) return 'Brave Wallet';
+  if (p.isTrust || p.isTrustWallet) return 'Trust Wallet';
+  if (p.isCoinbaseWallet) return 'Coinbase Wallet';
+  if (p.isOkxWallet || p.isOKExWallet) return 'OKX Wallet';
+  if (p.isBinance) return 'Binance Wallet';
+  if (p.isMetaMask) return 'MetaMask';
+  return 'Browser wallet';
+}
+/** One wallet: use it. Several: use the one used last time, else ask. */
+function chooseWallet(list) {
+  if (list.length === 1) return Promise.resolve(list[0]);
+  const last = lsGet();
+  const pick = list.find((w) => w.id === last);
+  if (pick) return Promise.resolve(pick);
+  return new Promise((resolve) => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.style.cssText = 'position:fixed;inset:0;background:rgba(23,21,50,.72);display:flex;align-items:center;justify-content:center;z-index:60;padding:16px';
+    el.innerHTML = `<div class="sheet" style="max-width:380px;width:100%"><h2>Choose a wallet</h2><p class="lede">Your browser has more than one wallet. Pick the one that holds your account.</p>
+      <div class="stack" style="gap:8px;margin-top:10px">${list.map((w, i) => `<button class="btn" data-i="${i}">${esc(w.name)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:12px"><button class="btn" data-x="1">Cancel</button></div></div>`;
+    document.body.appendChild(el);
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      el.remove();
+      resolve(b.dataset.x ? null : list[Number(b.dataset.i)]);
+    });
   });
 }
 
@@ -181,18 +232,24 @@ function buildSession(account) {
 /** Connect and sign in. Signing proves control of the account; it costs no gas and sends nothing on-chain. */
 function walletName() {
   const p = provider || {};
-  const flags = ['isMetaMask', 'isTrust', 'isCoinbaseWallet', 'isOkxWallet', 'isBitKeep', 'isTokenPocket', 'isBinance'].filter((k) => p[k]);
+  const flags = ['isMises', 'isBraveWallet', 'isMetaMask', 'isTrust', 'isCoinbaseWallet', 'isOkxWallet', 'isBitKeep', 'isTokenPocket', 'isBinance'].filter((k) => p[k]);
   return flags.join('+') || 'unknown wallet';
 }
 
 export async function connect() {
   let step = 'start';
   hideSessionModal();
-  provider = await discoverProvider();
-  if (!provider) {
-    notify('No wallet found. Open this page in the MetaMask app browser, or install the MetaMask extension, then reload.', 'err');
+  notify('Looking for your wallet…', 'busy');
+  const wallets = await discoverWallets();
+  if (!wallets.length) {
+    notify('No wallet found. Open this page in a browser with a wallet built in (Mises, MetaMask, Trust, Coinbase or OKX app browser), or install a wallet extension, then reload.', 'err');
     return;
   }
+  const chosen = await chooseWallet(wallets);
+  if (!chosen) { notify(''); return; }
+  provider = chosen.provider;
+  lsSet(chosen.id);
+  listen(provider);
   try {
     notify('Connecting…', 'busy');
     step = 'accounts';
@@ -296,14 +353,19 @@ function hideSessionModal() {
   document.getElementById('sessionModal')?.remove();
 }
 
-export async function initWallet() {
-  provider = await discoverProvider();
-  provider?.on?.('accountsChanged', (accs) => {
-    if (!state.account) return;
+const listening = new WeakSet();
+function listen(p) {
+  if (!p || listening.has(p)) return;
+  listening.add(p);
+  p.on?.('accountsChanged', (accs) => {
+    if (!state.account || p !== provider) return;
     if (!accs?.length) return disconnect('wallet');
     if (accs[0].toLowerCase() !== state.account.toLowerCase()) location.reload();
   });
-  provider?.on?.('chainChanged', () => location.reload());
+  p.on?.('chainChanged', () => { if (p === provider) location.reload(); });
+}
+
+export async function initWallet() {
   await loadRoles();
 }
 

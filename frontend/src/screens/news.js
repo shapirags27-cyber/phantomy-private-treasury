@@ -6,6 +6,8 @@ import { ico, CATS, CAT_LABEL, assetName } from '../ui.js';
 const BOARD = 'https://raw.githubusercontent.com/shapirags27-cyber/phantomy-private-treasury/data/prices.json';
 const CG = { BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', BNB: 'binancecoin', XRP: 'ripple', DOGE: 'dogecoin', ADA: 'cardano', AVAX: 'avalanche-2', LINK: 'chainlink', DOT: 'polkadot', SUI: 'sui', LTC: 'litecoin', NEAR: 'near' };
 const BOARD_MAX_AGE = 15 * 60;
+const FIXTURES = 'https://raw.githubusercontent.com/shapirags27-cyber/phantomy-private-treasury/data/fixtures.json';
+const LEAGUE_NAME = { EPL: 'Premier League', LAL: 'La Liga', BUN: 'Bundesliga', SEA: 'Serie A', LI1: 'Ligue 1', MLS: 'MLS', ERE: 'Eredivisie', POR: 'Primeira Liga' };
 
 // Horizon = when the result is measured. Trading closes earlier (a quarter of the horizon, at least 10 minutes).
 const WINDOWS = [
@@ -22,6 +24,7 @@ const SETS = {
   tech: ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'TSLA', 'NDX'],
   business: ['SPX', 'NDX', 'OIL', 'GOLD', 'AAPL', 'MSFT', 'AMZN', 'TSLA', 'NVDA'],
   world: ['OIL', 'GOLD', 'DXY', 'US10Y', 'SPX', 'VIX'],
+  sports: [],
 };
 // Priced all week almost around the clock. Everything else follows US stock hours.
 const NEAR_24H = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT', 'SUI', 'LTC', 'NEAR', 'GOLD', 'OIL', 'DXY', 'US10Y'];
@@ -171,22 +174,18 @@ export async function mount(root) {
         <p class="hint" id="topicHint"></p>
         <div class="row" style="margin-top:14px"><button class="btn primary" id="draft">${ico('spark', 16)}Draft markets</button></div>
         <div id="err"></div>
-        <p class="hint">Publishing locks a ${esc(bondText)} bond that you get back once the market settles. Spam or unresolvable markets can lose it. Phorva also publishes about six markets a day by itself from live news.</p>
+        <p class="hint">Publishing locks a ${esc(bondText)} bond that you get back once the market settles. Spam or unresolvable markets can lose it. Every market here settles automatically from a public data source. An automated curator also publishes about six markets a day from live news headlines, including Fed decisions, inflation, jobs and earthquakes.</p>
       </section>
       <section class="card" id="draftCard" hidden>
         <h2>Draft markets</h2>
         <p class="lede" id="who"></p>
         <div id="drafts"></div>
       </section>
-      <details class="card fold" id="manual">
-        <summary>Write your own question instead</summary>
-        <p class="lede" style="margin-top:8px">For questions that have no price, like an announcement. The Phorva resolver settles it by hand with a cited source. If nobody resolves it within 7 days, everyone is refunded.</p>
-        <label for="tq">Question (must be answerable with yes or no)</label>
-        <textarea id="tq" style="min-height:70px" placeholder="Will the central bank announce a rate cut by 30 Jan?"></textarea>
-        <label for="tr">How it resolves</label>
-        <textarea id="tr" placeholder="YES if the bank's official statement announces a cut on or before 30 Jan. Otherwise NO."></textarea>
-        <div class="row" style="margin-top:14px"><button class="btn" id="pubText" ${state.account ? '' : 'disabled'}>Publish on-chain</button></div>
-      </details>
+      <section class="card" id="sportCard" hidden>
+        <h2>Football matches</h2>
+        <p class="lede">Pick an upcoming match. Every market on it settles automatically from live match data: result, goals, shots, red cards, substitutions and scorers.</p>
+        <div id="fixtureList"></div>
+      </section>
       ${needsWallet()}
     </div>`;
 
@@ -199,11 +198,57 @@ export async function mount(root) {
     if (c && SETS[c]) cat = c;
     if (h) root.querySelector('#headline').value = h;
   } catch { /* ignore */ }
+  const drawSports = async () => {
+    const box = root.querySelector('#fixtureList');
+    box.innerHTML = '<p class="empty">Loading matches…</p>';
+    let data;
+    try {
+      const res = await fetch(`${FIXTURES}?t=${Math.floor(Date.now() / 120000)}`);
+      if (!res.ok) throw new Error('no board');
+      data = await res.json();
+    } catch { box.innerHTML = '<p class="empty">Match list is not published yet. It appears once the resolver has loaded fixtures, usually within minutes.</p>'; return; }
+    const nowS = Math.floor(Date.now() / 1000);
+    const hl = root.querySelector('#headline').value.toLowerCase().replace(/\bman (utd|united)\b/g, 'manchester united').replace(/\bman city\b/g, 'manchester city');
+    const hit = (f) => [f.home, f.away].some((t) => t.toLowerCase().split(' ').some((w) => w.length >= 6 && !['united', 'athletic', 'borussia', 'sporting'].includes(w) && hl.includes(w)) || (hl && hl.includes(t.toLowerCase())));
+    const list = (data.fixtures || []).filter((f) => f.ts > nowS + 600).sort((a, b) => (hit(b) - hit(a)) || a.ts - b.ts);
+    if (!list.length) { box.innerHTML = '<p class="empty">No upcoming matches in the next 3 days.</p>'; return; }
+    box.innerHTML = list.map((f, i) => `<button class="card fixture" data-f="${i}" style="width:100%;text-align:left;margin-top:8px">
+        <strong>${esc(f.home)} vs ${esc(f.away)}</strong><br><span class="hint">${esc(LEAGUE_NAME[f.league] || f.league)} · ${esc(new Date(f.ts * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}${hit(f) ? ' · mentioned in your headline' : ''}</span>
+      </button><div id="fx${i}" hidden></div>`).join('');
+    box.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => {
+      const f = list[+b.dataset.f];
+      const el = box.querySelector(`#fx${b.dataset.f}`);
+      if (!el.hidden) { el.hidden = true; return; }
+      el.hidden = false;
+      el.innerHTML = `<p class="lede">${state.account ? `Publishing needs ${esc(bondText)} (refundable) plus a little gas.` : 'Connect your wallet to publish. You can read the drafts first.'}</p>` + f.drafts.map((d, j) => `<div class="draft">
+          <span class="cat cat-sports" style="justify-self:start">Sports</span>
+          <h3>${esc(d.question)}</h3>
+          <p class="rule">${esc(d.rule)}</p>
+          <div class="row"><button class="btn small primary" data-d="${j}" ${state.account ? '' : 'disabled'}>Publish on-chain</button></div>
+        </div>`).join('');
+      el.querySelectorAll('[data-d]').forEach((pb) => pb.addEventListener('click', () => {
+        const d = f.drafts[+pb.dataset.d];
+        tx('Publish market', async () => {
+          const now = (await pub.getBlock()).timestamp;
+          if (BigInt(d.close) <= now + 60n) throw new Error('This match has started, so betting on it is closed. Pick another match.');
+          return write('createMarket', [{
+            question: d.question, resolutionRule: d.rule, newsSource: `User | ${todayStr()} | sports/user | ${f.home} vs ${f.away}`.slice(0, 690),
+            asset: d.asset, asset2: d.asset2, kind: 0, baselinePrice: 0n, baselinePrice2: 0n,
+            targetPrice: BigInt(d.target), yesIfBelow: d.below, closeTime: BigInt(d.close), resolveAfter: BigInt(d.resolve),
+          }], bond);
+        }).then((hash) => { if (hash) { pb.disabled = true; pb.textContent = 'Published'; notify('Market published. <a href="#/markets">Open Markets</a>', 'ok'); } });
+      }));
+    }));
+  };
   const drawTopic = () => {
+    const sport = cat === 'sports';
+    for (const sel of ['#window', '#draft', 'label[for="window"]']) { const el = root.querySelector(sel); if (el) el.hidden = sport; }
+    root.querySelector('#sportCard').hidden = !sport;
     root.querySelector('#catpick').innerHTML = CATS.filter(([id]) => id !== 'all')
       .map(([id, label]) => `<button class="tab" data-c="${id}" aria-pressed="${cat === id}">${esc(label)}</button>`).join('');
-    root.querySelector('#topicHint').textContent = `Drafts come from simple rules in your browser, not an AI model. They start from live prices of ${SETS[cat].map(assetName).slice(0, 6).join(', ')} and more.`;
+    root.querySelector('#topicHint').textContent = sport ? 'Match markets are read from live ESPN match data by the Phorva resolver.' : `Drafts come from simple rules in your browser, not an AI model. They start from live prices of ${SETS[cat].map(assetName).slice(0, 6).join(', ')} and more.`;
     root.querySelector('#draftCard').hidden = true;
+    if (sport) drawSports();
   };
   drawTopic();
   root.querySelector('#catpick').addEventListener('click', (e) => {
@@ -225,18 +270,6 @@ export async function mount(root) {
         notify('Market published. <a href="#/markets">Open Markets</a>', 'ok');
       }
     });
-
-  root.querySelector('#pubText').addEventListener('click', (ev) => {
-    const q = root.querySelector('#tq').value.trim();
-    const r = root.querySelector('#tr').value.trim();
-    if (q.length < 10 || r.length < 10) return notify('Write a question and a resolution rule first.', 'err');
-    const w = Number(win.value) < 86400 ? 86400 : Number(win.value);
-    publish(ev.currentTarget, w, {
-      question: q.slice(0, 240), resolutionRule: `${r} Resolved by the Phorva resolver with a cited source. If nobody resolves it within 7 days everyone is refunded.`,
-      newsSource: `User | ${todayStr()} | ${cat}/user | ${q.slice(0, 120)}`, asset: '', asset2: '', kind: 0,
-      baselinePrice: 0n, baselinePrice2: 0n, targetPrice: 0n, yesIfBelow: false,
-    });
-  });
 
   root.querySelector('#draft').addEventListener('click', async () => {
     const headline = root.querySelector('#headline').value.trim();
